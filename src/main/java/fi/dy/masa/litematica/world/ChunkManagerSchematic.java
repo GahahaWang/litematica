@@ -55,25 +55,18 @@ public class ChunkManagerSchematic extends ChunkSource
 
     public ChunkSchematicState getChunkState(int chunkX, int chunkZ)
     {
-        long key = ChunkPos.pack(chunkX, chunkZ);
+        ChunkSchematic chunk = this.loadedChunks.get(ChunkPos.pack(chunkX, chunkZ));
 
-        if (this.loadedChunks.containsKey(key))
-        {
-            return this.loadedChunks.getOrDefault(key, this.blankChunk).getState();
-        }
-        else
-        {
-            return ChunkSchematicState.UNLOADED;
-        }
+        return chunk != null ? chunk.getState() : ChunkSchematicState.UNLOADED;
     }
 
     public void setChunkState(int chunkX, int chunkZ, ChunkSchematicState state)
     {
-        long key = ChunkPos.pack(chunkX, chunkZ);
+        ChunkSchematic chunk = this.loadedChunks.get(ChunkPos.pack(chunkX, chunkZ));
 
-        if (this.loadedChunks.containsKey(key))
+        if (chunk != null)
         {
-            this.loadedChunks.getOrDefault(key, this.blankChunk).setState(state);
+            chunk.setState(state);
         }
     }
 

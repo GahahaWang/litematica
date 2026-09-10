@@ -1,7 +1,10 @@
 package fi.dy.masa.litematica.render.schematic;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.PriorityBlockingQueue;
+import java.util.concurrent.atomic.AtomicLong;
 import com.google.common.collect.Queues;
 import com.google.common.primitives.Doubles;
 import com.google.common.util.concurrent.Futures;
@@ -17,16 +20,21 @@ import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.world.phys.Vec3;
 
 import fi.dy.masa.litematica.Litematica;
+import fi.dy.masa.litematica.Reference;
 import fi.dy.masa.litematica.config.Configs;
 
 public class ChunkRenderDispatcherLitematica
 {
     private static final Logger LOGGER = Litematica.LOGGER;
 
+    private static final int MAX_PENDING_UPLOADS = 96;
+
     private final PriorityBlockingQueue<ChunkRenderTaskSchematic> queueChunkUpdates;
     private final Queue<PendingUpload> queueChunkUploads;
 	private final Queue<ChunkRenderDispatcherBuffers> freeBufferPacks;
     private final ChunkRenderWorkerLitematica renderWorker;
+    private final List<ChunkRenderWorkerLitematica> workers;
+    private final List<Thread> workerThreads;
     private Vec3 cameraPos;
 
 	protected ChunkRenderDispatcherLitematica()
@@ -36,6 +44,71 @@ public class ChunkRenderDispatcherLitematica
 	    this.freeBufferPacks = Queues.newConcurrentLinkedQueue();
         this.cameraPos = Vec3.ZERO;
         this.renderWorker = new ChunkRenderWorkerLitematica(this);
+        this.workers = new ArrayList<>();
+        this.workerThreads = new ArrayList<>();
+    }
+
+    private static int calculateWorkerCount()
+    {
+        return Math.clamp(Runtime.getRuntime().availableProcessors() / 3, 1, 3);
+    }
+
+    protected void startWorkerThreads()
+    {
+        if (!this.workerThreads.isEmpty())
+        {
+            return;
+        }
+
+        final int count = calculateWorkerCount();
+
+        for (int i = 0; i < count; i++)
+        {
+            ChunkRenderWorkerLitematica worker = new ChunkRenderWorkerLitematica(this);
+            Thread thread = new Thread(worker, Reference.MOD_NAME + " Chunk Renderer " + (i + 1));
+
+            thread.setDaemon(true);
+            thread.setPriority(Thread.NORM_PRIORITY - 1);
+            thread.setUncaughtExceptionHandler((t, e) -> LOGGER.error("Uncaught exception in [{}]; {}", t.getName(), e.getLocalizedMessage(), e));
+
+            this.workers.add(worker);
+            this.workerThreads.add(thread);
+            thread.start();
+        }
+
+        LOGGER.info("Started {} chunk render worker thread(s)", count);
+    }
+
+    private boolean hasRunningWorkers()
+    {
+        for (Thread thread : this.workerThreads)
+        {
+            if (thread.isAlive())
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private int pendingUploadCount()
+    {
+        synchronized (this.queueChunkUploads)
+        {
+            return this.queueChunkUploads.size();
+        }
+    }
+
+    protected void awaitUploadBacklog() throws InterruptedException
+    {
+        synchronized (this.queueChunkUploads)
+        {
+            while (this.queueChunkUploads.size() > MAX_PENDING_UPLOADS)
+            {
+                this.queueChunkUploads.wait();
+            }
+        }
     }
 
 	protected ChunkRenderDispatcherBuffers allocateBufferPack()
@@ -62,52 +135,65 @@ public class ChunkRenderDispatcherLitematica
 
     protected String getDebugInfo()
     {
-	    return String.format("pC: %03d, aB: %1d", this.queueChunkUpdates.size(), this.freeBufferPacks.size());
+	    return String.format("pC: %03d, pU: %03d, aB: %1d, W: %1d", this.queueChunkUpdates.size(), this.pendingUploadCount(), this.freeBufferPacks.size(), this.workerThreads.size());
     }
 
     protected boolean runChunkUploads(long finishTimeNano)
     {
         boolean ranTasks = false;
+        final boolean compileInline = !this.hasRunningWorkers();
+        final boolean unlimited = finishTimeNano == Long.MAX_VALUE;
+        final boolean singleStep = finishTimeNano == 0L;
         //LOGGER.warn("[Dispatch] runChunkUploads() - queueChunkUpdates({}) // queueChunkUploads({})", this.queueChunkUpdates.size(), this.queueChunkUploads.size());
 //        profiler.push("run_chunk_uploads");
 
         while (true)
         {
+            if (!unlimited && !singleStep && finishTimeNano < System.nanoTime())
+            {
+                break;
+            }
+
             boolean processedTask = false;
 
-            ChunkRenderTaskSchematic generator = this.queueChunkUpdates.poll();
-
-            if (generator != null)
+            if (compileInline)
             {
-                try
+                ChunkRenderTaskSchematic generator = this.queueChunkUpdates.poll();
+
+                if (generator != null)
                 {
-                    this.renderWorker.processTask(generator);
-                    processedTask = true;
-                }
-                catch (InterruptedException e)
-                {
-                    LOGGER.warn("runChunkUploads(): Process Interrupted; error message: [{}]", e.getLocalizedMessage());
+                    try
+                    {
+                        this.renderWorker.processTask(generator);
+                        processedTask = true;
+                    }
+                    catch (InterruptedException e)
+                    {
+                        LOGGER.warn("runChunkUploads(): Process Interrupted; error message: [{}]", e.getLocalizedMessage());
+                    }
                 }
             }
+
+            PendingUpload upload;
 
             synchronized (this.queueChunkUploads)
             {
-                if (!this.queueChunkUploads.isEmpty())
+                upload = this.queueChunkUploads.poll();
+
+                if (upload != null && this.queueChunkUploads.size() <= MAX_PENDING_UPLOADS)
                 {
-//                    (this.queueChunkUploads.poll()).uploadTask.run();
-                    PendingUpload upload = this.queueChunkUploads.poll();
-
-                    if (upload != null)
-                    {
-                        upload.uploadTask.run();
-                        processedTask = true;
-                    }
-
-                    ranTasks = true;
+                    this.queueChunkUploads.notifyAll();
                 }
             }
 
-            if (finishTimeNano == 0L || processedTask == false || finishTimeNano < System.nanoTime())
+            if (upload != null)
+            {
+                upload.uploadTask.run();
+                processedTask = true;
+                ranTasks = true;
+            }
+
+            if (singleStep || !processedTask)
             {
                 break;
             }
@@ -115,6 +201,24 @@ public class ChunkRenderDispatcherLitematica
 
 //        profiler.pop();
         return ranTasks;
+    }
+
+    protected ListenableFuture<Object> clearUploaderLater(final ChunkRenderGpuUploader uploader, final double distanceSq)
+    {
+        if (Minecraft.getInstance().isSameThread())
+        {
+            uploader.clear();
+            return Futures.immediateFuture(null);
+        }
+
+        ListenableFutureTask<Object> futureTask = ListenableFutureTask.create(uploader::clear, null);
+
+        synchronized (this.queueChunkUploads)
+        {
+            this.queueChunkUploads.add(new PendingUpload(futureTask, distanceSq));
+        }
+
+        return futureTask;
     }
 
     protected boolean updateChunkLater(ChunkRendererSchematicVbo renderChunk)
@@ -473,23 +577,69 @@ public class ChunkRenderDispatcherLitematica
     protected void stopWorkerThreads()
     {
 //        LOGGER.warn("[Dispatch] stopWorkerThreads()");
+        for (ChunkRenderWorkerLitematica worker : this.workers)
+        {
+            worker.notifyToStop();
+        }
+
+        for (Thread thread : this.workerThreads)
+        {
+            thread.interrupt();
+        }
+
+        for (Thread thread : this.workerThreads)
+        {
+            try
+            {
+                thread.join(500L);
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+
+        this.workers.clear();
+        this.workerThreads.clear();
         this.clearChunkUpdates();
+        this.clearChunkUploads();
+    }
+
+    private void clearChunkUploads()
+    {
+        synchronized (this.queueChunkUploads)
+        {
+            PendingUpload upload;
+
+            while ((upload = this.queueChunkUploads.poll()) != null)
+            {
+                upload.uploadTask.cancel(false);
+            }
+
+            this.queueChunkUploads.notifyAll();
+        }
     }
 
     protected static class PendingUpload implements Comparable<PendingUpload>
     {
+        private static final AtomicLong SEQUENCE = new AtomicLong();
+
         private final ListenableFutureTask<Object> uploadTask;
         private final double distanceSq;
+        private final long sequence;
 
         public PendingUpload(ListenableFutureTask<Object> uploadTaskIn, double distanceSqIn)
         {
             this.uploadTask = uploadTaskIn;
             this.distanceSq = distanceSqIn;
+            this.sequence = SEQUENCE.getAndIncrement();
         }
 
         public int compareTo(PendingUpload other)
         {
-            return Doubles.compare(this.distanceSq, other.distanceSq);
+            int result = Doubles.compare(this.distanceSq, other.distanceSq);
+            return result != 0 ? result : Long.compare(this.sequence, other.sequence);
         }
     }
 }

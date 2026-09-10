@@ -27,6 +27,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.Vec3i;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.util.RandomSource;
+import net.minecraft.util.profiling.Profiler;
 import net.minecraft.util.profiling.ProfilerFiller;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
@@ -68,7 +69,11 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 	private final RandomSource rand;
 	protected final ReentrantLock chunkRenderLock;
 	protected final ReentrantLock chunkRenderDataLock;
-	protected ProfilerFiller profiler;
+	// Held for the duration of a mesh compile. A worker and the render thread (via updateChunkNow())
+	// can otherwise end up compiling the same renderer at once, and the compile scribbles over
+	// per-renderer scratch state (existingOverlays, overlayColor, rand, chunkRelativePos).
+	protected final ReentrantLock chunkBuildLock;
+	protected volatile ProfilerFiller profiler;
 	protected final BlockPos.MutableBlockPos position;
 	protected final BlockPos.MutableBlockPos chunkRelativePos;
 	protected ChunkPos chunkPosition;
@@ -78,13 +83,13 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 
 	private AABB boundingBox;
 	protected Color4f overlayColor;
-	protected boolean hasOverlay;
-	private boolean ignoreClientWorldFluids;
-	private boolean ignoreCropAge;
-	private IgnoreBlockRegistry ignoreBlockRegistry;
+	protected volatile boolean hasOverlay;
+	private volatile boolean ignoreClientWorldFluids;
+	private volatile boolean ignoreCropAge;
+	private volatile IgnoreBlockRegistry ignoreBlockRegistry;
 
-	protected ChunkCacheSchematic schematicWorldView;
-	protected ChunkCacheSchematic clientWorldView;
+	protected volatile ChunkCacheSchematic schematicWorldView;
+	protected volatile ChunkCacheSchematic clientWorldView;
 
 	protected volatile ChunkRenderTaskSchematic compileTask;
 	protected volatile ChunkRenderDataSchematic chunkRenderData;
@@ -100,6 +105,7 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 		this.chunkRenderData = new ChunkRenderDataSchematic();
 		this.chunkRenderLock = new ReentrantLock();
 		this.chunkRenderDataLock = new ReentrantLock();
+		this.chunkBuildLock = new ReentrantLock();
 		this.position = new BlockPos.MutableBlockPos();
 		this.chunkRelativePos = new BlockPos.MutableBlockPos();
 		this.boxes = new ArrayList<>();
@@ -119,6 +125,14 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 
 	protected ProfilerFiller getProfiler()
 	{
+		// rebuildChunk()/resortTransparency() run on the worker threads, where the render thread's
+		// cached filler must not be touched. Profiler.get() is thread local and returns the inactive
+		// filler off the render thread.
+		if (!RenderSystem.isOnRenderThread())
+		{
+			return Profiler.get();
+		}
+
 		if (this.profiler == null)
 		{
 			this.profiler = this.worldRenderer.getProfiler();
@@ -258,6 +272,20 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 
 	protected void resortTransparency(ChunkRenderTaskSchematic task, ChunkRenderDispatcherBuffers pack)
 	{
+		this.chunkBuildLock.lock();
+
+		try
+		{
+			this.resortTransparencyLocked(task, pack);
+		}
+		finally
+		{
+			this.chunkBuildLock.unlock();
+		}
+	}
+
+	private void resortTransparencyLocked(ChunkRenderTaskSchematic task, ChunkRenderDispatcherBuffers pack)
+	{
 		this.getProfiler().push("resort_task");
 		ChunkRenderDataSchematic data = task.getChunkRenderData();
 		Vec3 cameraPos = task.getCameraPosSupplier().get();
@@ -332,6 +360,20 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 
 	protected void rebuildChunk(ChunkRenderTaskSchematic task, ChunkRenderDispatcherBuffers pack)
 	{
+		this.chunkBuildLock.lock();
+
+		try
+		{
+			this.rebuildChunkLocked(task, pack);
+		}
+		finally
+		{
+			this.chunkBuildLock.unlock();
+		}
+	}
+
+	private void rebuildChunkLocked(ChunkRenderTaskSchematic task, ChunkRenderDispatcherBuffers pack)
+	{
 //        LOGGER.warn("[VBO] rebuildChunk() pos [{}]", this.position.toShortString());
 //        this.profiler = profiler;
 		this.getProfiler().push("rebuild_chunk");
@@ -374,6 +416,11 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 		this.existingOverlays.clear();
 		this.hasOverlay = false;
 		this.getProfiler().popPush("rebuild_chunk_start");
+
+		// A superseded compile is told to stop by having its task finished. Anything waiting on the
+		// build lock (clear(), or updateChunkNow() on the render thread) is blocked until this
+		// returns, so the block loop checks often enough not to make them wait out the whole section.
+		boolean cancelled = false;
 
 		synchronized (this.boxes)
 		{
@@ -437,8 +484,15 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 				blockRenderer.reload();
 				blockRenderer.enableCache();
 
+				int sinceCancelCheck = 0;
+
 				for (IntBoundingBox box : this.boxes)
 				{
+					if (cancelled)
+					{
+						break;
+					}
+
 					box = range.getClampedRenderBoundingBox(box);
 
 					// The rendered layer(s) don't intersect this sub-volume
@@ -452,6 +506,17 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 
 					for (BlockPos posMutable : BlockPos.MutableBlockPos.betweenClosed(posFrom, posTo))
 					{
+						if (++sinceCancelCheck >= 256)
+						{
+							sinceCancelCheck = 0;
+
+							if (task.getStatus() != ChunkRenderTaskSchematic.Status.COMPILING)
+							{
+								cancelled = true;
+								break;
+							}
+						}
+
 						// Fluid models and the overlay use the VertexConsumer#vertex(x, y, z) method.
 						// Fluid rendering and the overlay do not use the MatrixStack.
 						// Block models use the VertexConsumer#quad() method, and they use the MatrixStack.
@@ -510,6 +575,14 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 
 		this.getProfiler().pop();
 		this.profiler = null;
+
+		if (cancelled)
+		{
+			// The mesh only covers part of the section. A newer compile for this renderer is already
+			// queued, so drop this one rather than publishing geometry with a hole in it.
+			chunkMeshData.clearAll();
+			return;
+		}
 
 		this.chunkRenderDataLock.lock();
 
@@ -1542,7 +1615,15 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 
 	protected void clear()
 	{
+		// Signal first, wait second. Taking the build lock blocks until an in-flight compile returns,
+		// and this is what makes that compile notice it has been superseded, so doing it the other way
+		// round would wait out the whole section instead of one cancellation check.
+		this.finishCompileTask();
+
 		this.chunkRenderLock.lock();
+		// Waits for any in-flight compile, because the scratch state cleared below (existingOverlays)
+		// is read by the compile as it runs.
+		this.chunkBuildLock.lock();
 
 		try
 		{
@@ -1570,6 +1651,7 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 			this.existingOverlays.clear();
 			this.hasOverlay = false;
 
+			this.chunkBuildLock.unlock();
 			this.chunkRenderLock.unlock();
 		}
 	}
