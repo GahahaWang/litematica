@@ -24,8 +24,8 @@ public class ChunkRenderTaskSchematic implements Comparable<ChunkRenderTaskSchem
     private final ReentrantLock lock;
     private final Supplier<Vec3> cameraPosSupplier;
     private final double distanceSq;
-    private ChunkRenderTaskSchematic.Status status;
-    private boolean finished;
+    private volatile ChunkRenderTaskSchematic.Status status;
+    private volatile boolean finished;
 
     public ChunkRenderTaskSchematic(@Nonnull ChunkRendererSchematicVbo renderChunkIn, ChunkRenderTaskSchematic.Type typeIn, Supplier<Vec3> cameraPosSupplier, double distanceSqIn)
     {

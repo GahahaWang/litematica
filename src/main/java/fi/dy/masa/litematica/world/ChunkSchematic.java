@@ -27,7 +27,7 @@ public class ChunkSchematic extends LevelChunk
     private final int bottomY;
     private final int topY;
     private boolean isEmpty = true;
-    private ChunkSchematicState state;
+    private volatile ChunkSchematicState state;
 
     public ChunkSchematic(Level worldIn, ChunkPos pos)
     {

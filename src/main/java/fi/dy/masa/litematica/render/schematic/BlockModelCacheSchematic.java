@@ -42,7 +42,7 @@ import fi.dy.masa.litematica.mixin.render.IMixinGameRenderer;
 public class BlockModelCacheSchematic
 {
 	public static final BlockModelCacheSchematic INSTANCE = new BlockModelCacheSchematic();
-	private static final SingleThreadedRandomSource RAND = new SingleThreadedRandomSource(0L);
+	private static final ThreadLocal<SingleThreadedRandomSource> RAND = ThreadLocal.withInitial(() -> new SingleThreadedRandomSource(0L));
 	private static final Matrix4fc MATRIX = new Matrix4f();
 	private final ConcurrentHashMap<BlockState, BlockStateModel> blockStateModelCache;
 	private final ConcurrentHashMap<BlockState, BlockModel> blockModelCache;
@@ -53,7 +53,7 @@ public class BlockModelCacheSchematic
 	private ItemModelResolver itemModelResolver;
 	private BlockStateModelSet blockStateModelSet;
 	private BlockModelSet blockModelSet;
-	private BlockColors blockColors;
+	private volatile BlockColors blockColors;
 	private FluidStateModelSet fluidStateModelSet;
 	private EntityModelSet entityModelSet;
 	private SpriteGetter spriteGetter;
@@ -75,7 +75,7 @@ public class BlockModelCacheSchematic
 
 	protected RandomSource rand()
 	{
-		return RAND;
+		return RAND.get();
 	}
 
 	protected ModelManager modelManager()
@@ -304,7 +304,7 @@ public class BlockModelCacheSchematic
 	public List<BlockStateModelPart> getBlockStateModelParts(BlockStateModel model)
 	{
 		List<BlockStateModelPart> parts = new ArrayList<>();
-		model.collectParts(RAND, parts);
+		model.collectParts(RAND.get(), parts);
 		return parts;
 	}
 

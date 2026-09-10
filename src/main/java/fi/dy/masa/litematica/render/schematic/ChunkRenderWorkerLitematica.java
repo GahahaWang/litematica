@@ -20,15 +20,64 @@ import org.jetbrains.annotations.NotNull;
 import fi.dy.masa.litematica.Litematica;
 import fi.dy.masa.litematica.render.LitematicaRenderer;
 
-public class ChunkRenderWorkerLitematica
+public class ChunkRenderWorkerLitematica implements Runnable
 {
     private static final Logger LOGGER = Litematica.LOGGER;
     private final ChunkRenderDispatcherLitematica chunkRenderDispatcher;
+    private volatile boolean running;
 
     public ChunkRenderWorkerLitematica(ChunkRenderDispatcherLitematica chunkRenderDispatcherIn)
     {
         this.chunkRenderDispatcher = chunkRenderDispatcherIn;
+        this.running = true;
 //        LOGGER.error("[LW] init()");
+    }
+
+    /**
+     * Worker thread loop. Only the mesh compile happens here; every GPU touching step is handed back
+     * to the render thread through the dispatcher's upload queue.
+     */
+    @Override
+    public void run()
+    {
+        while (this.running)
+        {
+            ChunkRenderTaskSchematic task = null;
+
+            try
+            {
+                // Don't run arbitrarily far ahead of the render thread: each in-flight task pins a
+                // buffer pack until its uploads have been drained.
+                this.chunkRenderDispatcher.awaitUploadBacklog();
+                task = this.chunkRenderDispatcher.getNextChunkUpdate();
+                this.processTask(task);
+            }
+            catch (InterruptedException e)
+            {
+                if (!this.running)
+                {
+                    break;
+                }
+            }
+            catch (Throwable t)
+            {
+                LOGGER.error("Exception building a Litematica chunk mesh; {}", t.getLocalizedMessage(), t);
+
+                if (task != null)
+                {
+                    try
+                    {
+                        task.finish();
+                    }
+                    catch (Throwable ignored) { }
+                }
+            }
+        }
+    }
+
+    protected void notifyToStop()
+    {
+        this.running = false;
     }
 
     protected void processTask(final ChunkRenderTaskSchematic task) throws InterruptedException
@@ -66,22 +115,24 @@ public class ChunkRenderWorkerLitematica
         else
         {
             ChunkRenderTaskSchematic.Type taskType = task.getType();
-	        ChunkRenderDispatcherBuffers pack = this.chunkRenderDispatcher.allocateBufferPack();
             ChunkPos cp = task.getChunkPos();
-            ChunkRenderGpuUploader uploader = LitematicaRenderer.getInstance()
-                                                                .getWorldRenderer()
-                                                                .getChunkRendererGpuDispatcher()
-                                                                .addOrGetUploader(cp.x(), cp.z());
+            ChunkRenderGpuDispatcher gpuDispatcher = LitematicaRenderer.getInstance()
+                                                                       .getWorldRenderer()
+                                                                       .getChunkRendererGpuDispatcher();
+            ChunkRenderGpuUploader uploader = gpuDispatcher != null ? gpuDispatcher.addOrGetUploader(cp.x(), cp.z()) : null;
+
+            if (uploader == null)
+            {
+                task.finish();
+                return;
+            }
+
+	        ChunkRenderDispatcherBuffers pack = this.chunkRenderDispatcher.allocateBufferPack();
 
 //            profiler.popPush("run_task_now_" + taskType.name());
             if (taskType == ChunkRenderTaskSchematic.Type.REBUILD_CHUNK)
             {
 //                LOGGER.warn("[LW] (REBUILD_CHUNK) --> [VBO]");
-                if (!uploader.isEmpty())
-                {
-                    uploader.clear();
-                }
-
                 task.getRenderChunk().rebuildChunk(task, pack);
             }
             else if (taskType == ChunkRenderTaskSchematic.Type.RESORT_TRANSPARENCY)
@@ -101,6 +152,8 @@ public class ChunkRenderWorkerLitematica
                         LOGGER.warn("Chunk render task was {} when I expected it to be compiling; aborting task", (Object) task.getStatus());
                     }
 
+                    this.chunkRenderDispatcher.freeBufferPack(pack);
+
 //                    profiler.pop();
                     return;
                 }
@@ -116,6 +169,11 @@ public class ChunkRenderWorkerLitematica
             ArrayList<ListenableFuture<Object>> futuresList = Lists.newArrayList();
 //            ChunkRendererSchematicVbo renderChunk = task.getRenderChunk();
             ChunkRenderDataSchematic compiledChunk = task.getChunkRenderData();
+
+            if (taskType == ChunkRenderTaskSchematic.Type.REBUILD_CHUNK && !uploader.isEmpty())
+            {
+                futuresList.add(this.chunkRenderDispatcher.clearUploaderLater(uploader, task.getDistanceSq()));
+            }
 
 
 //            LOGGER.warn("[LW] processTask() PRE compiledChunk DUMP -->");

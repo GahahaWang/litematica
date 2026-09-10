@@ -218,6 +218,11 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
     @Override
     public ProfilerFiller getProfiler()
     {
+        if (!RenderSystem.isOnRenderThread())
+        {
+            return Profiler.get();
+        }
+
         if (this.profiler == null)
         {
             this.profiler = Profiler.get();
@@ -326,6 +331,11 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
         }
         else
         {
+            if (this.renderDispatcher != null)
+            {
+                this.renderDispatcher.stopWorkerThreads();
+            }
+
             this.chunksToUpdate.forEach(ChunkRendererSchematicVbo::deleteGlResources);
             this.chunksToUpdate.clear();
             this.renderInfos.forEach(ChunkRendererSchematicVbo::deleteGlResources);
@@ -341,11 +351,6 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
             {
                 this.chunkRendererGpuDispatcher.destroy();
                 this.chunkRendererGpuDispatcher = null;
-            }
-
-            if (this.renderDispatcher != null)
-            {
-                this.renderDispatcher.stopWorkerThreads();
             }
 
             this.renderDispatcher = null;
@@ -383,10 +388,12 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
 
             profiler.push("load_renderers");
 
-            if (this.renderDispatcher == null)
+           if (this.renderDispatcher != null)
             {
-                this.renderDispatcher = new ChunkRenderDispatcherLitematica();
+                this.renderDispatcher.stopWorkerThreads();
             }
+
+            this.renderDispatcher = new ChunkRenderDispatcherLitematica();
 
             this.needsUpdate = true;
             this.renderDistanceChunks = this.mc.options.renderDistance().get() + 2;
@@ -415,6 +422,8 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
             this.chunkRendererDispatcher = new ChunkRenderDispatcherSchematic(this.world, this.renderDistanceChunks, this, this.renderChunkFactory);
             this.chunkRendererGpuDispatcher = new ChunkRenderGpuDispatcher(this.world, this);
             this.renderEntitiesStartupCounter = 2;
+
+            this.renderDispatcher.startWorkerThreads();
 
             profiler.pop();
         }
@@ -1008,7 +1017,7 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
 
             for (ChunkRendererSchematicVbo chunkRenderer : this.renderInfos)
             {
-                if ((chunkRenderer.getChunkRenderData().isBlockLayerStarted(ChunkSectionLayer.TRANSLUCENT) ||
+               if ((chunkRenderer.getChunkRenderData().isBlockLayerStarted(ChunkSectionLayer.TRANSLUCENT) ||
                     (!chunkRenderer.getChunkRenderData().isEmpty() && chunkRenderer.hasOverlay())) && h++ < 15)
                 {
                     this.renderDispatcher.updateTransparencyLater(chunkRenderer);
@@ -1083,9 +1092,11 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
     @Override
     public boolean renderBlock(BlockModelRendererSchematic renderer, BlockAndTintGetter world, BlockState state, BlockPos pos, Vec3 offset, IBlockOutputSchematic output)
     {
+        ProfilerFiller profiler = this.getProfiler();
+        profiler.push("render_block");
+
         try
         {
-            this.getProfiler().push("render_block");
             boolean result;
             BlockStateModel model = this.getModelForState(state);
 
@@ -1100,12 +1111,15 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
 //                System.out.printf("renderBlock(): result [false] (stateIn: %s)\n", state.toString());
             }
 
-            this.getProfiler().pop();
             return result;
         }
         catch (Throwable e)
         {
             LOGGER.error("renderBlock(): Exception rendering block at pos {} [{}]; {}", pos.toShortString(), state.toString(), e.getLocalizedMessage());
+        }
+        finally
+        {
+            profiler.pop();
         }
 
         return false;
@@ -1114,9 +1128,11 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
     @Override
     public boolean renderFluid(FluidModelRendererSchematic renderer, BlockAndTintGetter world, BlockState blockState, FluidState fluidState, BlockPos pos, FluidRenderer.Output output, final float offsetY)
     {
+        ProfilerFiller profiler = this.getProfiler();
+        profiler.push("render_fluid");
+
         try
         {
-            this.getProfiler().push("render_fluid");
             FluidModel model = BlockModelCacheSchematic.INSTANCE.fetchFluidModel(fluidState);   // Pre-Fetch
 
             if (model != null)
@@ -1126,12 +1142,14 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
 
                 return true;
             }
-
-            this.getProfiler().pop();
         }
         catch (Throwable e)
         {
             LOGGER.error("renderFluid(): Exception rendering fluid at pos {} [{}]; {}", pos.toShortString(), fluidState.toString(), e.getLocalizedMessage());
+        }
+        finally
+        {
+            profiler.pop();
         }
 
         return false;
