@@ -101,8 +101,10 @@ import fi.dy.masa.litematica.world.WorldSchematic;
 public class WorldRendererSchematic implements IWorldSchematicRenderer
 {
     private static final Logger LOGGER = Litematica.LOGGER;
+    private static final int TRANSLUCENT_RESORTS_PER_MOVE = 64;
     private final Minecraft mc;
     private final List<ChunkRendererSchematicVbo> renderInfos;
+    private final Set<ChunkPos> renderInfoChunks;
 //    private final Set<BlockEntity> blockEntities;
     private SchematicRenderState schematicRenderState;
     private Set<ChunkRendererSchematicVbo> chunksToUpdate;
@@ -142,6 +144,7 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
         this.renderChunkFactory = ChunkRendererSchematicVbo::new;
 //	    this.blockEntities = new HashSet<>();
 	    this.renderInfos = new ArrayList<>(1024);
+	    this.renderInfoChunks = new LinkedHashSet<>();
         this.renderedEntities = new HashMap<>();
 		this.schematicRenderState = this.getSchematicRenderState();
 	    this.chunksToUpdate = new LinkedHashSet<>();
@@ -340,6 +343,7 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
             this.chunksToUpdate.clear();
             this.renderInfos.forEach(ChunkRendererSchematicVbo::deleteGlResources);
             this.renderInfos.clear();
+            this.renderInfoChunks.clear();
 
             if (this.chunkRendererDispatcher != null)
             {
@@ -519,6 +523,7 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
 
             this.needsUpdate = false;
             this.renderInfos.clear();
+            this.renderInfoChunks.clear();
 
             profiler.push("update_sort");
             List<ChunkPos> positions = DataManager.getSchematicPlacementManager().getAndUpdateVisibleChunks(viewChunk);
@@ -546,22 +551,29 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
                     Math.abs(cz - centerChunkZ) <= renderDistance &&
                     this.world.getChunkSource().hasChunk(cx, cz))
                 {
-                    ChunkRendererSchematicVbo chunkRenderer = this.chunkRendererDispatcher.getChunkRenderer(cx, cz);
+                    ChunkRenderDispatcherSchematic.SectionRange sections = this.chunkRendererDispatcher.getPlacementSectionRange(cx, cz);
+                    boolean anySectionVisible = false;
 
-                    if (chunkRenderer != null && frustum.isVisible(chunkRenderer.getBoundingBox()))
+                    for (int sectionY = sections.min(); sectionY <= sections.max(); sectionY++)
                     {
-                        //if (GuiBase.isCtrlDown()) System.out.printf("add @ %s\n", subChunk);
-                        if (chunkRenderer.needsUpdate() && chunkPos.equals(viewChunk))
-                        {
-                            chunkRenderer.setNeedsUpdate(true);
-                        }
-//                        else if (chunkPos.distanceSquared(viewChunk) <= (renderDistance / 5))
-//                        {
-//                            // Mark anything within 1/5 of your render distance as needing an update, but not immediately
-//                            chunkRenderer.setNeedsUpdate(false);
-//                        }
+                        ChunkRendererSchematicVbo chunkRenderer = this.chunkRendererDispatcher.getChunkRenderer(cx, sectionY, cz);
 
-                        this.renderInfos.add(chunkRenderer);
+                        if (chunkRenderer != null && frustum.isVisible(chunkRenderer.getBoundingBox()))
+                        {
+                            //if (GuiBase.isCtrlDown()) System.out.printf("add @ %s\n", subChunk);
+                            if (chunkRenderer.needsUpdate() && chunkPos.equals(viewChunk))
+                            {
+                                chunkRenderer.setNeedsUpdate(true);
+                            }
+
+                            this.renderInfos.add(chunkRenderer);
+                            anySectionVisible = true;
+                        }
+                    }
+
+                    if (anySectionVisible)
+                    {
+                       this.renderInfoChunks.add(chunkPos);
                     }
                 }
 
@@ -581,10 +593,7 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
             if (chunkRendererTmp.needsUpdate() || set.contains(chunkRendererTmp))
             {
                 this.needsUpdate = true;
-                BlockPos pos = chunkRendererTmp.getOrigin().offset(8, 8, 8);
-                boolean isNear = pos.distSqr(viewPos) < 1024.0D;
-
-                if (!chunkRendererTmp.needsImmediateUpdate() && !isNear)
+               if (!chunkRendererTmp.needsImmediateUpdate())
                 {
 //                    LOGGER.warn("[WorldRenderer] setupTerrain --> Update Later @ cp: {}", chunkRendererTmp.getChunkPos().toString());
                     this.chunksToUpdate.add(chunkRendererTmp);
@@ -758,7 +767,7 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
             final ChunkMeshDataSchematic chunkMeshData = data.getMeshDataCache();
             final BlockPos chunkOrigin = renderer.getOrigin();
             final ChunkPos chunkPos = renderer.getChunkPos();
-            final ChunkRenderGpuUploader gpuUploader = this.chunkRendererGpuDispatcher.addOrGetUploader(chunkPos.x(), chunkPos.z());
+            final ChunkRenderGpuUploader gpuUploader = this.chunkRendererGpuDispatcher.addOrGetUploader(chunkPos.x(), renderer.getSectionY(), chunkPos.z());
 //            long now = System.currentTimeMillis();
 //            int uboIndex = -1;
 
@@ -1018,7 +1027,7 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
             for (ChunkRendererSchematicVbo chunkRenderer : this.renderInfos)
             {
                if ((chunkRenderer.getChunkRenderData().isBlockLayerStarted(ChunkSectionLayer.TRANSLUCENT) ||
-                    (!chunkRenderer.getChunkRenderData().isEmpty() && chunkRenderer.hasOverlay())) && h++ < 15)
+                    (!chunkRenderer.getChunkRenderData().isEmpty() && chunkRenderer.hasOverlay())) && h++ < TRANSLUCENT_RESORTS_PER_MOVE)
                 {
                     this.renderDispatcher.updateTransparencyLater(chunkRenderer);
                 }
@@ -1066,7 +1075,7 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
                 final ChunkMeshDataSchematic chunkMeshData = compiledChunk.getMeshDataCache();
                 final BlockPos chunkOrigin = renderer.getOrigin();
                 final ChunkPos cp = renderer.getChunkPos();
-                ChunkRenderGpuUploader gpuUploader = this.chunkRendererGpuDispatcher.addOrGetUploader(cp.x(), cp.z());
+                ChunkRenderGpuUploader gpuUploader = this.chunkRendererGpuDispatcher.addOrGetUploader(cp.x(), renderer.getSectionY(), cp.z());
 
                 if (!compiledChunk.isOverlayTypeEmpty(type))
                 {
@@ -1303,11 +1312,8 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
             profiler.popPush("entities_iterate");
             this.getSchematicRenderState().entityStates.clear();
 
-            for (ChunkRendererSchematicVbo chunkRenderer : this.renderInfos)
+           for (ChunkPos chunkPos : this.renderInfoChunks)
             {
-                BlockPos pos = chunkRenderer.getOrigin();
-                ChunkPos chunkPos = chunkRenderer.getChunkPos();
-//                ChunkPos chunkPos = new ChunkPos(pos.getX() >> 4, pos.getZ() >> 4);
                 ChunkSchematic chunk = this.world.getChunkSource().getChunkIfExists(chunkPos.x(), chunkPos.z());
 
                 if (chunk == null || chunk.isEmpty() ||
@@ -1317,7 +1323,6 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
                 }
 
 //                List<Entity> list = chunk.getEntityList();
-                AABB bb = chunkRenderer.getBoundingBox();
 //                List<Entity> list = this.world.getEntities((Entity) null, bb, fi.dy.masa.litematica.util.EntityUtils.NOT_PLAYER);
                 ImmutableList<Entity> list = this.world.getEntitiesByChunk(chunkPos.x(), chunkPos.z(), fi.dy.masa.litematica.util.EntityUtils.NOT_PLAYER);
 
@@ -1658,6 +1663,16 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
             Configs.Visuals.ENABLE_SCHEMATIC_RENDERING.getBooleanValue())
         {
             this.chunkRendererDispatcher.scheduleChunkRender(chunkX, chunkZ, immediate);
+        }
+    }
+
+    @Override
+    public void scheduleSectionRender(int chunkX, int sectionY, int chunkZ, boolean immediate)
+    {
+        if (Configs.Visuals.ENABLE_RENDERING.getBooleanValue() &&
+            Configs.Visuals.ENABLE_SCHEMATIC_RENDERING.getBooleanValue())
+        {
+            this.chunkRendererDispatcher.scheduleChunkRender(chunkX, sectionY, chunkZ, immediate);
         }
     }
 

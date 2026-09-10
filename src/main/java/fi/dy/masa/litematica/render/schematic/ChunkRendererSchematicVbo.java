@@ -221,6 +221,24 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 		return this.chunkPosition;
 	}
 
+	/** Y of the 16 block section this renderer covers, in section coordinates. */
+	protected int getSectionY()
+	{
+		return this.position.getY() >> 4;
+	}
+
+	/** Lowest block Y covered by this section. */
+	protected int getSectionMinY()
+	{
+		return this.position.getY();
+	}
+
+	/** Highest block Y covered by this section. */
+	protected int getSectionMaxY()
+	{
+		return this.position.getY() + 15;
+	}
+
 	public AABB getBoundingBox()
 	{
 		if (this.boundingBox == null)
@@ -228,7 +246,7 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 			int x = this.position.getX();
 			int y = this.position.getY();
 			int z = this.position.getZ();
-			this.boundingBox = new AABB(x, y, z, x + 16, y + this.world.getHeight(), z + 16);
+			this.boundingBox = new AABB(x, y, z, x + 16, y + 16, z + 16);
 		}
 
 		return this.boundingBox;
@@ -252,6 +270,10 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 		this.chunkPosition = new ChunkPos(chunkX, chunkZ);
 	}
 
+	/**
+	 * Horizontal only, because this is what decides whether a renderer is still inside the view
+	 * distance; a section directly above or below the camera must not be treated as out of range.
+	 */
 	protected double getDistanceSq()
 	{
 		Entity entity = EntityUtils.getCameraEntity();
@@ -265,6 +287,26 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 		double z = this.position.getZ() + 8.0D - entity.getZ();
 
 		return x * x + z * z;
+	}
+
+	/**
+	 * Task queue priority. Unlike {@link #getDistanceSq()} this counts Y, so that of the sections in
+	 * one column the ones at eye level are compiled first.
+	 */
+	protected double getTaskDistanceSq()
+	{
+		Entity entity = EntityUtils.getCameraEntity();
+
+		if (entity == null)
+		{
+			return 0;
+		}
+
+		double x = this.position.getX() + 8.0D - entity.getX();
+		double y = this.position.getY() + 8.0D - entity.getEyeY();
+		double z = this.position.getZ() + 8.0D - entity.getZ();
+
+		return x * x + y * y + z * z;
 	}
 
 	protected void deleteGlResources()
@@ -431,7 +473,7 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 			int minY = posChunk.getY();
 			int minZ = posChunk.getZ();
 			int maxX = minX + 15;
-			int maxY = minY + this.world.getHeight();
+			int maxY = minY + 15;
 			int maxZ = minZ + 15;
 
 			if (!this.boxes.isEmpty() &&
@@ -1545,7 +1587,7 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 			//if (GuiBase.isCtrlDown()) System.out.printf("makeCompileTaskChunk()\n");
 			this.finishCompileTask();
 			this.rebuildWorldView();
-			this.compileTask = new ChunkRenderTaskSchematic(this, ChunkRenderTaskSchematic.Type.REBUILD_CHUNK, cameraPosSupplier, this.getDistanceSq());
+			this.compileTask = new ChunkRenderTaskSchematic(this, ChunkRenderTaskSchematic.Type.REBUILD_CHUNK, cameraPosSupplier, this.getTaskDistanceSq());
 			generator = this.compileTask;
 		}
 		finally
@@ -1573,7 +1615,7 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 
 				if (!this.chunkRenderData.isEmpty())
 				{
-					this.compileTask = new ChunkRenderTaskSchematic(this, ChunkRenderTaskSchematic.Type.RESORT_TRANSPARENCY, cameraPosSupplier, this.getDistanceSq());
+					this.compileTask = new ChunkRenderTaskSchematic(this, ChunkRenderTaskSchematic.Type.RESORT_TRANSPARENCY, cameraPosSupplier, this.getTaskDistanceSq());
 					this.compileTask.updateChunkRenderData(this.chunkRenderData);
 
 					return this.compileTask;
@@ -1687,10 +1729,20 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 
 	protected int getPartsCount()
 	{
-		int chunkX = this.position.getX() / 16;
-		int chunkZ = this.position.getZ() / 16;
+		final ChunkPos chunkPos = this.getChunkPos();
+		final int minY = this.getSectionMinY();
+		final int maxY = this.getSectionMaxY();
+		int count = 0;
 
-		return DataManager.getSchematicPlacementManager().getPlacementPartsInChunkCount(chunkX, chunkZ);
+		for (PlacementPart part : DataManager.getSchematicPlacementManager().getPlacementPartsInChunk(chunkPos.x(), chunkPos.z()))
+		{
+			if (part.bb.maxY() >= minY && part.bb.minY() <= maxY)
+			{
+				++count;
+			}
+		}
+
+		return count;
 	}
 
 	private void rebuildWorldView()
@@ -1706,12 +1758,25 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 			this.clientWorldView = new ChunkCacheSchematic(worldClient, worldClient, this.position, 2);
 			this.boxes.clear();
 
-			int chunkX = this.position.getX() / 16;
-			int chunkZ = this.position.getZ() / 16;
+			final ChunkPos chunkPos = this.getChunkPos();
+			final int secMinY = this.getSectionMinY();
+			final int secMaxY = this.getSectionMaxY();
 
-			for (PlacementPart part : DataManager.getSchematicPlacementManager().getPlacementPartsInChunk(chunkX, chunkZ))
+			for (PlacementPart part : DataManager.getSchematicPlacementManager().getPlacementPartsInChunk(chunkPos.x(), chunkPos.z()))
 			{
-				this.boxes.add(part.bb);
+				IntBoundingBox bb = part.bb;
+
+				// Clamped to this section, so the compile loop only walks the 16 blocks of height this
+				// renderer owns instead of the placement's whole vertical extent
+				if (bb.maxY() < secMinY || bb.minY() > secMaxY)
+				{
+					continue;
+				}
+
+				this.boxes.add(bb.minY() >= secMinY && bb.maxY() <= secMaxY
+				               ? bb
+				               : new IntBoundingBox(bb.minX(), Math.max(bb.minY(), secMinY), bb.minZ(),
+				                                    bb.maxX(), Math.min(bb.maxY(), secMaxY), bb.maxZ()));
 			}
 		}
 	}

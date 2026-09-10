@@ -2,7 +2,7 @@ package fi.dy.masa.litematica.render.schematic;
 
 import java.util.concurrent.ConcurrentHashMap;
 
-import net.minecraft.world.level.ChunkPos;
+import net.minecraft.core.SectionPos;
 
 import fi.dy.masa.litematica.Litematica;
 import fi.dy.masa.litematica.Reference;
@@ -27,9 +27,9 @@ public class ChunkRenderGpuDispatcher
 		return this.uploaders.size();
 	}
 
-	protected ChunkRenderGpuUploader addOrGetUploader(final int cx, final int cz)
+	protected ChunkRenderGpuUploader addOrGetUploader(final int cx, final int sy, final int cz)
 	{
-		final long index = ChunkPos.pack(cx, cz);
+		final long index = SectionPos.asLong(cx, sy, cz);
 
 		try
 		{
@@ -38,7 +38,7 @@ public class ChunkRenderGpuDispatcher
 			                                      {
 				                                      ChunkRenderGpuUploader uploader = new ChunkRenderGpuUploader(this.world, this.renderer);
 
-				                                      uploader.setPosition(cx << 4, this.world.getMinY(), cz << 4);
+				                                      uploader.setPosition(cx << 4, sy << 4, cz << 4);
 
 				                                      return uploader;
 			                                      });
@@ -54,9 +54,9 @@ public class ChunkRenderGpuDispatcher
 		return null;
 	}
 
-	protected void removeUploader(final int cx, final int cz)
+	protected void removeUploader(final int cx, final int sy, final int cz)
 	{
-		final long index = ChunkPos.pack(cx, cz);
+		final long index = SectionPos.asLong(cx, sy, cz);
 
 		try
 		{

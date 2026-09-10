@@ -426,7 +426,9 @@ public class SchematicPlacementManager
 
     public List<PlacementPart> getPlacementPartsInChunk(int chunkX, int chunkZ)
     {
-        return this.touchedVolumesInChunk.getOrDefault(ChunkPos.pack(chunkX, chunkZ), new CopyOnWriteArrayList<>());
+       List<PlacementPart> parts = this.touchedVolumesInChunk.get(ChunkPos.pack(chunkX, chunkZ));
+
+        return parts != null ? parts : List.of();
     }
 
     public List<PlacementPart> getAllPlacementsTouchingChunk(BlockPos pos)
