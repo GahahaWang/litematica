@@ -277,7 +277,9 @@ public class ChunkRenderWorkerLitematica implements Runnable
 
 //                    LOGGER.warn("[LW] procesTask() --> futureCallback onSuccess() --> UPDATE");
 //                    compiledChunk.dumpRenderDataDebug();
-                    task.getRenderChunk().updateChunkRenderData(compiledChunk);
+                    // On the render thread, after every upload for this task has run: the data and the
+                    // buffers behind it become visible to the draw code in the same step.
+                    task.getRenderChunk().setChunkRenderData(compiledChunk);
                 }
 
                 @Override

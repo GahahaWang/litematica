@@ -55,19 +55,45 @@ public class ChunkRenderTaskSchematic implements Comparable<ChunkRenderTaskSchem
         return this.chunkRenderer.get();
     }
 
+    /**
+     * The data this task owns. Both task types install theirs before anything reads it - a rebuild at
+     * the start of the compile, a resort when the task is created - so there is no falling back to the
+     * renderer's live data. Falling back would hand a section that compiled to nothing the geometry it
+     * was supposed to lose, and used to reach in and clear the live data outright.
+     */
     protected ChunkRenderDataSchematic getChunkRenderData()
     {
-        if (this.chunkRenderData.get() == null || this.chunkRenderData.get().isEmpty())
-        {
-            this.updateChunkRenderData(this.getRenderChunk().getChunkRenderData());
-        }
-
         return this.chunkRenderData.get();
     }
 
     protected ChunkPos getChunkPos()
     {
         return this.getRenderChunk().getChunkPos();
+    }
+
+    /**
+     * Installs the data a compile is about to fill in. Unlike {@link #updateChunkRenderData} this does
+     * not skip an empty one: the compile writes into this object as it goes, and going through
+     * getChunkRenderData() instead would adopt (and then clear) the renderer's live data, blanking
+     * the section for as long as the compile runs.
+     */
+    protected void setChunkRenderData(ChunkRenderDataSchematic data)
+    {
+        this.lock.lock();
+
+        try
+        {
+            ChunkRenderDataSchematic oldData = this.chunkRenderData.getAndSet(data);
+
+            if (oldData != null && oldData != data)
+            {
+                oldData.clearAll();
+            }
+        }
+        finally
+        {
+            this.lock.unlock();
+        }
     }
 
     protected void updateChunkRenderData(ChunkRenderDataSchematic data)
