@@ -83,7 +83,8 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 
 	private AABB boundingBox;
 	protected Color4f overlayColor;
-	protected volatile boolean hasOverlay;
+	// Compile scratch, not the published state; hasOverlay() reads the published data instead
+	protected boolean compileHasOverlay;
 	private volatile boolean ignoreClientWorldFluids;
 	private volatile boolean ignoreCropAge;
 	private volatile IgnoreBlockRegistry ignoreBlockRegistry;
@@ -110,12 +111,18 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 		this.chunkRelativePos = new BlockPos.MutableBlockPos();
 		this.boxes = new ArrayList<>();
 		this.existingOverlays = EnumSet.noneOf(OverlayRenderType.class);
-		this.hasOverlay = false;
+		this.compileHasOverlay = false;
 	}
 
+	/**
+	 * Derived from the published data rather than from the compile's own flag. The compile clears that
+	 * flag when it starts and only raises it again once it emits the first overlay quad, so with the
+	 * compile on a worker thread the draw code would see the section as overlay-less for that whole
+	 * time and skip it.
+	 */
 	public boolean hasOverlay()
 	{
-		return this.hasOverlay;
+		return !this.chunkRenderData.isOverlayEmpty();
 	}
 
 	public boolean isEmpty()
@@ -141,66 +148,35 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 		return this.profiler;
 	}
 
-	public EnumSet<OverlayRenderType> getOverlayTypes()
-	{
-		return this.existingOverlays;
-	}
-
 	protected ChunkRenderDataSchematic getChunkRenderData()
 	{
 		return this.chunkRenderData;
 	}
 
-	protected void updateChunkRenderData(ChunkRenderDataSchematic data)
+	/**
+	 * Publishes a finished compile. Called from the upload callback, on the render thread, once the
+	 * new GPU buffers are in place, so that the data the draw code reads and the buffers it draws from
+	 * change over together. A finished compile always wins; there is no point comparing it against
+	 * what it replaces.
+	 */
+	protected void setChunkRenderData(ChunkRenderDataSchematic data)
 	{
-//        LOGGER.warn("[VBO] updateChunkRenderData()");
 		this.chunkRenderDataLock.lock();
 
 		try
 		{
-			if (this.chunkRenderData != null && !this.chunkRenderData.isEmpty())
+			ChunkRenderDataSchematic oldData = this.chunkRenderData;
+			this.chunkRenderData = data;
+
+			if (oldData != null && oldData != data)
 			{
-				final int comparator = ChunkRenderDataSchematic.COMPARATOR.compare(this.chunkRenderData, data);
-				ChunkMeshDataSchematic oldMeshDataCache = this.chunkRenderData.getMeshDataCache();
-//                LOGGER.error("[VBO] updateChunkRenderData() compare: [{}] // oldData DUMP -->", comparator);
-//                this.chunkRenderData.dumpRenderDataDebug();
-
-				if (comparator > 0)
-				{
-//                    LOGGER.error("[VBO] updateChunkRenderData() oldData CLEAR");
-					this.chunkRenderData.clearAll();
-					this.chunkRenderData = data;
-				}
-//                else
-//                {
-//                    // Don't update
-//                    LOGGER.error("[VBO] updateChunkRenderData() oldData SAVE");
-//                }
-
-				// Check if Mesh needs saving
-				if (!oldMeshDataCache.isEmpty())
-				{
-					ChunkMeshDataSchematic oldData = this.chunkRenderData.updateMeshDataCache(oldMeshDataCache);
-
-					if (oldData != null)
-					{
-						oldData.clearAll();
-					}
-				}
-			}
-			else
-			{
-//                LOGGER.error("[VBO] updateChunkRenderData() oldData EMPTY/NULL --> newData");
-				this.chunkRenderData = data;
+				oldData.clearAll();
 			}
 		}
 		finally
 		{
 			this.chunkRenderDataLock.unlock();
 		}
-
-//        LOGGER.error("[VBO] updateChunkRenderData() // newData DUMP -->");
-//        this.chunkRenderData.dumpRenderDataDebug();
 	}
 
 	public BlockPos getOrigin()
@@ -429,12 +405,7 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 				return;
 			}
 
-			if (task.getChunkRenderData() != null)
-			{
-				task.getChunkRenderData().clearAll();
-			}
-
-			task.updateChunkRenderData(data);
+			task.setChunkRenderData(data);
 		}
 		finally
 		{
@@ -456,7 +427,7 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 		chunkMeshData.clearTileCache();
 
 		this.existingOverlays.clear();
-		this.hasOverlay = false;
+		this.compileHasOverlay = false;
 		this.getProfiler().popPush("rebuild_chunk_start");
 
 		// A superseded compile is told to stop by having its task finished. Anything waiting on the
@@ -588,7 +559,7 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 					}
 				}
 
-				if (this.hasOverlay)
+				if (this.compileHasOverlay)
 				{
 					this.getProfiler().popPush("rebuild_chunk_overlays");
 					//if (GuiBase.isCtrlDown()) System.out.printf("postRenderOverlays\n");
@@ -647,7 +618,9 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 		}
 		finally
 		{
-			this.updateChunkRenderData(data);
+			// Deliberately not published here. This runs on a worker, before the uploads, so swapping
+			// the data in now would leave the draw code reading the new mesh while the GPU still holds
+			// the old buffers. The upload callback publishes it once both sides are ready.
 			this.chunkRenderDataLock.unlock();
 		}
 
@@ -1311,7 +1284,7 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 	private BufferBuilder preRenderOverlay(ChunkRenderDispatcherBuffers pack, OverlayRenderType type)
 	{
 		this.existingOverlays.add(type);
-		this.hasOverlay = true;
+		this.compileHasOverlay = true;
 		return pack.getBuilder(type);
 	}
 
@@ -1691,7 +1664,7 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 			}
 
 			this.existingOverlays.clear();
-			this.hasOverlay = false;
+			this.compileHasOverlay = false;
 
 			this.chunkBuildLock.unlock();
 			this.chunkRenderLock.unlock();
