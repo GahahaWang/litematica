@@ -172,11 +172,6 @@ public class ChunkRenderWorkerLitematica implements Runnable
 //            ChunkRendererSchematicVbo renderChunk = task.getRenderChunk();
             ChunkRenderDataSchematic compiledChunk = task.getChunkRenderData();
 
-            if (taskType == ChunkRenderTaskSchematic.Type.REBUILD_CHUNK && !uploader.isEmpty())
-            {
-                futuresList.add(this.chunkRenderDispatcher.clearUploaderLater(uploader, task.getDistanceSq()));
-            }
-
 
 //            LOGGER.warn("[LW] processTask() PRE compiledChunk DUMP -->");
 //            compiledChunk.dumpRenderDataDebug();
@@ -206,6 +201,11 @@ public class ChunkRenderWorkerLitematica implements Runnable
                         futuresList.add(this.chunkRenderDispatcher.uploadChunkOverlay(type, compiledChunk, pack, uploader, task.getDistanceSq(), false));
                     }
                 }
+
+                // Last, so anything the previous mesh had and this one does not is only dropped once
+                // the replacement is on the GPU. Clearing up front instead left the section blank for
+                // however many frames passed before the uploads were drained.
+                futuresList.add(this.chunkRenderDispatcher.pruneUploaderLater(uploader, compiledChunk, task.getDistanceSq()));
             }
             else if (taskType == ChunkRenderTaskSchematic.Type.RESORT_TRANSPARENCY)
             {

@@ -573,20 +573,7 @@ public class WorldSchematic extends Level
     {
         if (stateNew != stateOld)
         {
-            final int chunkX = pos.getX() >> 4;
-            final int chunkZ = pos.getZ() >> 4;
-            final int sectionY = pos.getY() >> 4;
-
-            this.scheduleSectionRenders(chunkX, sectionY, chunkZ, true);
-
-            if ((pos.getY() & 15) == 0)
-            {
-                this.scheduleSectionRenders(chunkX, sectionY - 1, chunkZ, true);
-            }
-            else if ((pos.getY() & 15) == 15)
-            {
-                this.scheduleSectionRenders(chunkX, sectionY + 1, chunkZ, true);
-            }
+            this.scheduleSectionRendersForBlock(pos, true);
         }
     }
 
@@ -629,6 +616,29 @@ public class WorldSchematic extends Level
         if (this.worldRenderer != null)
         {
             this.worldRenderer.scheduleSectionRender(chunkX, sectionY, chunkZ, immediate);
+        }
+    }
+
+    /**
+     * Marks the section that owns this block, rather than the whole column. The neighbouring section
+     * is marked as well when the block sits on a section boundary, because its faces are culled
+     * against this one.
+     */
+    public void scheduleSectionRendersForBlock(BlockPos pos, boolean immediate)
+    {
+        final int chunkX = pos.getX() >> 4;
+        final int chunkZ = pos.getZ() >> 4;
+        final int sectionY = pos.getY() >> 4;
+
+        this.scheduleSectionRenders(chunkX, sectionY, chunkZ, immediate);
+
+        if ((pos.getY() & 15) == 0)
+        {
+            this.scheduleSectionRenders(chunkX, sectionY - 1, chunkZ, immediate);
+        }
+        else if ((pos.getY() & 15) == 15)
+        {
+            this.scheduleSectionRenders(chunkX, sectionY + 1, chunkZ, immediate);
         }
     }
 

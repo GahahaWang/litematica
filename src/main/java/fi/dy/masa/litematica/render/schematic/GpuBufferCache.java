@@ -107,6 +107,54 @@ public class GpuBufferCache implements AutoCloseable
         this.overlayBuffers.clear();
     }
 
+    /**
+     * Drops the buffers for the layers and overlay types the freshly compiled mesh no longer uses.
+     * Meant to run after that mesh has been uploaded, so that a rebuild never leaves the section with
+     * nothing to draw.
+     */
+    protected void removeUnused(@Nonnull ChunkRenderDataSchematic compiledChunk)
+    {
+        this.blockBuffers.entrySet().removeIf(
+                (entry) ->
+                {
+                    if (!compiledChunk.isBlockLayerEmpty(entry.getKey()))
+                    {
+                        return false;
+                    }
+
+                    try
+                    {
+                        entry.getValue().close();
+                    }
+                    catch (Exception err)
+                    {
+                        throw new RuntimeException("Exception closing Block Layer "+entry.getKey().label()+" Buffers; "+ err.getMessage());
+                    }
+
+                    return true;
+                });
+
+        this.overlayBuffers.entrySet().removeIf(
+                (entry) ->
+                {
+                    if (!compiledChunk.isOverlayTypeEmpty(entry.getKey()))
+                    {
+                        return false;
+                    }
+
+                    try
+                    {
+                        entry.getValue().close();
+                    }
+                    catch (Exception err)
+                    {
+                        throw new RuntimeException("Exception closing Overlay Type "+entry.getKey().name()+" Buffers; "+ err.getMessage());
+                    }
+
+                    return true;
+                });
+    }
+
     protected boolean isEmpty()
     {
         return this.blockBuffers.isEmpty() && this.overlayBuffers.isEmpty();
