@@ -1,19 +1,32 @@
 package fi.dy.masa.litematica.render.schematic;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import javax.annotation.Nullable;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.ChunkPos;
 
 import fi.dy.masa.litematica.Litematica;
 import fi.dy.masa.litematica.Reference;
+import fi.dy.masa.litematica.data.DataManager;
 import fi.dy.masa.litematica.render.IWorldSchematicRenderer;
+import fi.dy.masa.litematica.schematic.placement.SchematicPlacementManager.PlacementPart;
 import fi.dy.masa.litematica.world.WorldSchematic;
 
 public class ChunkRenderDispatcherSchematic
 {
+    /**
+     * Inclusive range of section Y coordinates, in section (not block) units. Empty when
+     * {@code min > max}.
+     */
+    protected record SectionRange(int min, int max)
+    {
+        protected static final SectionRange EMPTY = new SectionRange(0, -1);
+    }
+
     protected final ConcurrentHashMap<Long, ChunkRendererSchematicVbo> chunkRenderers;
     protected final ConcurrentHashMap<Long, Boolean> pendingChunks;
     protected final IWorldSchematicRenderer renderer;
@@ -39,6 +52,30 @@ public class ChunkRenderDispatcherSchematic
         this.viewDistanceChunks = viewDistanceChunks;
         this.viewDistanceBlocksSq = (viewDistanceChunks + 2) << 4; // Add like one extra chunk of margin just in case
         this.viewDistanceBlocksSq *= this.viewDistanceBlocksSq;
+    }
+
+    protected SectionRange getPlacementSectionRange(int chunkX, int chunkZ)
+    {
+        List<PlacementPart> parts = DataManager.getSchematicPlacementManager().getPlacementPartsInChunk(chunkX, chunkZ);
+
+        if (parts.isEmpty())
+        {
+            return SectionRange.EMPTY;
+        }
+
+        int minY = Integer.MAX_VALUE;
+        int maxY = Integer.MIN_VALUE;
+
+        for (PlacementPart part : parts)
+        {
+            minY = Math.min(minY, part.bb.minY());
+            maxY = Math.max(maxY, part.bb.maxY());
+        }
+
+        minY = Math.max(minY, this.world.getMinY());
+        maxY = Math.min(maxY, this.world.getMaxY() - 1);
+
+        return minY > maxY ? SectionRange.EMPTY : new SectionRange(minY >> 4, maxY >> 4);
     }
 
     protected void delete()
@@ -95,7 +132,7 @@ public class ChunkRenderDispatcherSchematic
                                             if (uploaders != null)
                                             {
                                                 ChunkPos cp = cr.getChunkPos();
-                                                uploaders.removeUploader(cp.x(), cp.z());
+                                                uploaders.removeUploader(cp.x(), cr.getSectionY(), cp.z());
                                             }
                                             try
                                             {
@@ -134,10 +171,22 @@ public class ChunkRenderDispatcherSchematic
 
     // Do not call getOrCreateChunkRenderer() from the PM Threads.  This is a work-around.
     // `immediate` is only to be used with 'setBlockDirty()`
+
+    /** Marks every section of the column that a placement reaches into. */
     protected void scheduleChunkRender(int chunkX, int chunkZ, boolean immediate)
     {
-//        this.getOrCreateChunkRenderer(chunkX, chunkZ).ifPresent(cr -> cr.setNeedsUpdate(immediate));
-        this.addPendingChunkRender(ChunkPos.pack(chunkX, chunkZ), immediate);
+        SectionRange range = this.getPlacementSectionRange(chunkX, chunkZ);
+
+        for (int sectionY = range.min(); sectionY <= range.max(); sectionY++)
+        {
+            this.addPendingChunkRender(SectionPos.asLong(chunkX, sectionY, chunkZ), immediate);
+        }
+    }
+
+    /** Marks the one section that owns a changed block, rather than the whole column. */
+    protected void scheduleChunkRender(int chunkX, int sectionY, int chunkZ, boolean immediate)
+    {
+        this.addPendingChunkRender(SectionPos.asLong(chunkX, sectionY, chunkZ), immediate);
     }
 
     private void addPendingChunkRender(final Long chunk, boolean immediate)
@@ -180,18 +229,18 @@ public class ChunkRenderDispatcherSchematic
         return this.chunkRenderers.containsKey(chunk);
     }
 
-    protected Optional<ChunkRendererSchematicVbo> getOrCreateChunkRenderer(int chunkX, int chunkZ)
+    protected Optional<ChunkRendererSchematicVbo> getOrCreateChunkRenderer(int chunkX, int sectionY, int chunkZ)
     {
-        final long index = ChunkPos.pack(chunkX, chunkZ);
+        final long index = SectionPos.asLong(chunkX, sectionY, chunkZ);
 
         try
         {
             if (!this.chunkRenderers.containsKey(index))
             {
-//                Litematica.LOGGER.warn("[Dispatch] chunkRenderer[{}, {}] does not exist, factory create -->", chunkX, chunkZ);
+//                Litematica.LOGGER.warn("[Dispatch] chunkRenderer[{}, {}, {}] does not exist, factory create -->", chunkX, sectionY, chunkZ);
                 ChunkRendererSchematicVbo renderer = this.chunkRendererFactory.create(this.world, this.renderer);
 
-                renderer.setPosition(chunkX << 4, this.world.getMinY(), chunkZ << 4);
+                renderer.setPosition(chunkX << 4, sectionY << 4, chunkZ << 4);
                 renderer.setChunkPosition(chunkX, chunkZ);
 
                 if (this.matchPendingChunk(index))
@@ -229,8 +278,8 @@ public class ChunkRenderDispatcherSchematic
     }
 
     @Nullable
-    protected ChunkRendererSchematicVbo getChunkRenderer(int chunkX, int chunkZ)
+    protected ChunkRendererSchematicVbo getChunkRenderer(int chunkX, int sectionY, int chunkZ)
     {
-        return this.getOrCreateChunkRenderer(chunkX, chunkZ).orElse(null);
+        return this.getOrCreateChunkRenderer(chunkX, sectionY, chunkZ).orElse(null);
     }
 }

@@ -96,7 +96,7 @@ public class ChunkRenderGpuUploader
 			int x = this.position.getX();
 			int y = this.position.getY();
 			int z = this.position.getZ();
-			this.boundingBox = new AABB(x, y, z, x + 16, y + this.world.getHeight(), z + 16);
+			this.boundingBox = new AABB(x, y, z, x + 16, y + 16, z + 16);
 		}
 
 		return this.boundingBox;
@@ -111,7 +111,7 @@ public class ChunkRenderGpuUploader
 			this.clear();
 			this.position.set(x, y, z);
 			this.chunkPosition = ChunkPos.containing(this.position.immutable());
-			this.boundingBox = new AABB(x, y, z, x + 16, y + this.world.getHeight(), z + 16);
+			this.boundingBox = new AABB(x, y, z, x + 16, y + 16, z + 16);
 		}
 	}
 

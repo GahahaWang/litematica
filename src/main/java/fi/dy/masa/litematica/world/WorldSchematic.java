@@ -571,7 +571,20 @@ public class WorldSchematic extends Level
     {
         if (stateNew != stateOld)
         {
-            this.scheduleChunkRenders(pos.getX() >> 4, pos.getZ() >> 4, true);
+            final int chunkX = pos.getX() >> 4;
+            final int chunkZ = pos.getZ() >> 4;
+            final int sectionY = pos.getY() >> 4;
+
+            this.scheduleSectionRenders(chunkX, sectionY, chunkZ, true);
+
+            if ((pos.getY() & 15) == 0)
+            {
+                this.scheduleSectionRenders(chunkX, sectionY - 1, chunkZ, true);
+            }
+            else if ((pos.getY() & 15) == 15)
+            {
+                this.scheduleSectionRenders(chunkX, sectionY + 1, chunkZ, true);
+            }
         }
     }
 
@@ -606,6 +619,14 @@ public class WorldSchematic extends Level
         if (this.worldRenderer != null)
         {
             this.worldRenderer.scheduleChunkRenders(chunkX, chunkZ, immediate);
+        }
+    }
+
+	public void scheduleSectionRenders(int chunkX, int sectionY, int chunkZ, boolean immediate)
+    {
+        if (this.worldRenderer != null)
+        {
+            this.worldRenderer.scheduleSectionRender(chunkX, sectionY, chunkZ, immediate);
         }
     }
 

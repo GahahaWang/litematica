@@ -119,7 +119,9 @@ public class ChunkRenderWorkerLitematica implements Runnable
             ChunkRenderGpuDispatcher gpuDispatcher = LitematicaRenderer.getInstance()
                                                                        .getWorldRenderer()
                                                                        .getChunkRendererGpuDispatcher();
-            ChunkRenderGpuUploader uploader = gpuDispatcher != null ? gpuDispatcher.addOrGetUploader(cp.x(), cp.z()) : null;
+            ChunkRenderGpuUploader uploader = gpuDispatcher != null
+                                              ? gpuDispatcher.addOrGetUploader(cp.x(), task.getRenderChunk().getSectionY(), cp.z())
+                                              : null;
 
             if (uploader == null)
             {
