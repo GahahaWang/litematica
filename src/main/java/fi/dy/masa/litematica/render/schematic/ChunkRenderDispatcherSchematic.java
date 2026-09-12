@@ -1,11 +1,11 @@
 package fi.dy.masa.litematica.render.schematic;
 
-import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import javax.annotation.Nullable;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import fi.dy.masa.malilib.util.position.IntBoundingBox;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.ChunkPos;
 
@@ -13,7 +13,6 @@ import fi.dy.masa.litematica.Litematica;
 import fi.dy.masa.litematica.Reference;
 import fi.dy.masa.litematica.data.DataManager;
 import fi.dy.masa.litematica.render.IWorldSchematicRenderer;
-import fi.dy.masa.litematica.schematic.placement.SchematicPlacementManager.PlacementPart;
 import fi.dy.masa.litematica.world.WorldSchematic;
 
 public class ChunkRenderDispatcherSchematic
@@ -25,6 +24,7 @@ public class ChunkRenderDispatcherSchematic
 
     protected final ConcurrentHashMap<Long, ChunkRendererSchematicVbo> chunkRenderers;
     protected final ConcurrentHashMap<Long, Boolean> pendingChunks;
+    private volatile boolean pendingChunksChanged;
     protected final IWorldSchematicRenderer renderer;
     protected final IChunkRendererFactory chunkRendererFactory;
     protected final WorldSchematic world;
@@ -52,26 +52,18 @@ public class ChunkRenderDispatcherSchematic
 
     protected SectionRange getPlacementSectionRange(int chunkX, int chunkZ)
     {
-        List<PlacementPart> parts = DataManager.getSchematicPlacementManager().getPlacementPartsInChunk(chunkX, chunkZ);
+        return toSectionRange(DataManager.getSchematicPlacementManager().getPlacementBoxInChunk(chunkX, chunkZ));
+    }
 
-        if (parts.isEmpty())
-        {
-            return SectionRange.EMPTY;
-        }
+    protected SectionRange getVisibleSectionRange(int chunkX, int chunkZ)
+    {
+        return toSectionRange(DataManager.getSchematicPlacementManager()
+                                         .getRenderedBoxInChunk(chunkX, chunkZ, DataManager.getRenderLayerRange()));
+    }
 
-        int minY = Integer.MAX_VALUE;
-        int maxY = Integer.MIN_VALUE;
-
-        for (PlacementPart part : parts)
-        {
-            minY = Math.min(minY, part.bb.minY());
-            maxY = Math.max(maxY, part.bb.maxY());
-        }
-
-        minY = Math.max(minY, this.world.getMinY());
-        maxY = Math.min(maxY, this.world.getMaxY() - 1);
-
-        return minY > maxY ? SectionRange.EMPTY : new SectionRange(minY >> 4, maxY >> 4);
+    private static SectionRange toSectionRange(@Nullable IntBoundingBox box)
+    {
+        return box == null ? SectionRange.EMPTY : new SectionRange(box.minY() >> 4, box.maxY() >> 4);
     }
 
     protected void delete()
@@ -186,6 +178,15 @@ public class ChunkRenderDispatcherSchematic
     private void addPendingChunkRender(final Long chunk, boolean immediate)
     {
         this.pendingChunks.putIfAbsent(chunk, immediate);
+        this.pendingChunksChanged = true;
+    }
+
+    protected boolean consumePendingChunksChanged()
+    {
+        boolean changed = this.pendingChunksChanged;
+        this.pendingChunksChanged = false;
+
+        return changed;
     }
 
     private boolean getPendingChunk(final Long chunk)

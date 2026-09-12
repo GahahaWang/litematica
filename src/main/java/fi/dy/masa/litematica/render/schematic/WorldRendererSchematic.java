@@ -117,11 +117,11 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
     private double lastCameraChunkUpdateX;
     private double lastCameraChunkUpdateY;
     private double lastCameraChunkUpdateZ;
-    private double lastCameraX;
-    private double lastCameraY;
-    private double lastCameraZ;
-    private float lastCameraPitch;
-    private float lastCameraYaw;
+    private double lastEntityX;
+    private double lastEntityY;
+    private double lastEntityZ;
+    private float lastEntityPitch;
+    private float lastEntityYaw;
     private ChunkRenderDispatcherLitematica renderDispatcher;
     private final IChunkRendererFactory renderChunkFactory;
 
@@ -154,11 +154,11 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
 	    this.lastCameraChunkUpdateX = Double.MIN_VALUE;
 	    this.lastCameraChunkUpdateY = Double.MIN_VALUE;
 	    this.lastCameraChunkUpdateZ = Double.MIN_VALUE;
-	    this.lastCameraX = Double.MIN_VALUE;
-	    this.lastCameraY = Double.MIN_VALUE;
-	    this.lastCameraZ = Double.MIN_VALUE;
-	    this.lastCameraPitch = Float.MIN_VALUE;
-	    this.lastCameraYaw = Float.MIN_VALUE;
+	    this.lastEntityX = Double.MIN_VALUE;
+	    this.lastEntityY = Double.MIN_VALUE;
+	    this.lastEntityZ = Double.MIN_VALUE;
+	    this.lastEntityPitch = Float.MIN_VALUE;
+	    this.lastEntityYaw = Float.MIN_VALUE;
 	    this.renderDistanceChunks = -1;
 	    this.renderEntitiesStartupCounter = 2;
 	    this.needsUpdate = true;
@@ -485,17 +485,21 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
         final int renderDistance = loadAll ? maxRange : this.mc.options.renderDistance().get() + 2;
         ChunkPos viewChunk = ChunkPos.containing(viewPos);
 
+        final boolean pendingRenderersDirty = this.chunkRendererDispatcher.consumePendingChunksChanged();
+
         this.needsUpdate = this.needsUpdate || !this.chunksToUpdate.isEmpty() ||
-                entityX != this.lastCameraX ||
-                entityY != this.lastCameraY ||
-                entityZ != this.lastCameraZ ||
-                entity.getXRot() != this.lastCameraPitch ||
-                entity.getYRot() != this.lastCameraYaw;
-        this.lastCameraX = cameraX;
-        this.lastCameraY = cameraY;
-        this.lastCameraZ = cameraZ;
-        this.lastCameraPitch = camera.xRot();
-        this.lastCameraYaw = camera.yRot();
+                pendingRenderersDirty ||
+                DataManager.getSchematicPlacementManager().isVisibleChunksDirty() ||
+                entityX != this.lastEntityX ||
+                entityY != this.lastEntityY ||
+                entityZ != this.lastEntityZ ||
+                entity.getXRot() != this.lastEntityPitch ||
+                entity.getYRot() != this.lastEntityYaw;
+        this.lastEntityX = entityX;
+        this.lastEntityY = entityY;
+        this.lastEntityZ = entityZ;
+        this.lastEntityPitch = entity.getXRot();
+        this.lastEntityYaw = entity.getYRot();
 
         profiler.popPush("update");
 
@@ -524,7 +528,7 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
                     Math.abs(cz - centerChunkZ) <= renderDistance &&
                     this.world.getChunkSource().hasChunk(cx, cz))
                 {
-                    ChunkRenderDispatcherSchematic.SectionRange sections = this.chunkRendererDispatcher.getPlacementSectionRange(cx, cz);
+                    ChunkRenderDispatcherSchematic.SectionRange sections = this.chunkRendererDispatcher.getVisibleSectionRange(cx, cz);
                     boolean anySectionVisible = false;
 
                     for (int sectionY = sections.min(); sectionY <= sections.max(); sectionY++)
