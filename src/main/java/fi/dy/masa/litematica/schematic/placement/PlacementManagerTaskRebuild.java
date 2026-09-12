@@ -50,6 +50,7 @@ public class PlacementManagerTaskRebuild extends PlacementManagerTask
 				PlacementManagerDaemonHandler.INSTANCE.removeAllTasksFor(this.cx(), this.cz());
 //				manager.markChunkForUnload(this.cx(), this.cz());
 				worldSchematic.getChunkSource().unloadChunk(this.cx(), this.cz());
+				manager.markVisibleChunkDirty(this.cx(), this.cz());
 				return;
 			}
 
@@ -59,11 +60,11 @@ public class PlacementManagerTaskRebuild extends PlacementManagerTask
 				{
 					worldSchematic.unloadEntitiesByChunk(this.cx(), this.cz());
 					worldSchematic.getChunkSource().unloadChunk(this.cx(), this.cz());
-					manager.setVisibleSubChunksNeedsUpdate();
+					manager.markVisibleChunkDirty(this.cx(), this.cz());
 				}
 
 				worldSchematic.getChunkSource().loadChunk(this.cx(), this.cz());
-				manager.setVisibleSubChunksNeedsUpdate();
+				manager.markVisibleChunkDirty(this.cx(), this.cz());
 			}
 
 			if (worldSchematic.getChunkSource().hasChunk(this.cx(), this.cz()))
@@ -95,7 +96,7 @@ public class PlacementManagerTaskRebuild extends PlacementManagerTask
 				PlacementManagerDaemonHandler.INSTANCE.removeRebuildTasksFor(this.cx(), this.cz());
 
 				worldSchematic.scheduleChunkRenders(this.cx(), this.cz());
-				manager.setVisibleSubChunksNeedsUpdate();
+				manager.markVisibleChunkDirty(this.cx(), this.cz());
 			}
 		};
 	}
