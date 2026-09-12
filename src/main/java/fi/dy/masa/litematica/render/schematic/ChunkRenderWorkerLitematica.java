@@ -33,10 +33,6 @@ public class ChunkRenderWorkerLitematica implements Runnable
 //        LOGGER.error("[LW] init()");
     }
 
-    /**
-     * Worker thread loop. Only the mesh compile happens here; every GPU touching step is handed back
-     * to the render thread through the dispatcher's upload queue.
-     */
     @Override
     public void run()
     {
@@ -46,8 +42,6 @@ public class ChunkRenderWorkerLitematica implements Runnable
 
             try
             {
-                // Don't run arbitrarily far ahead of the render thread: each in-flight task pins a
-                // buffer pack until its uploads have been drained.
                 this.chunkRenderDispatcher.awaitUploadBacklog();
                 task = this.chunkRenderDispatcher.getNextChunkUpdate();
                 this.processTask(task);
@@ -202,9 +196,6 @@ public class ChunkRenderWorkerLitematica implements Runnable
                     }
                 }
 
-                // Last, so anything the previous mesh had and this one does not is only dropped once
-                // the replacement is on the GPU. Clearing up front instead left the section blank for
-                // however many frames passed before the uploads were drained.
                 futuresList.add(this.chunkRenderDispatcher.pruneUploaderLater(uploader, compiledChunk, task.getDistanceSq()));
             }
             else if (taskType == ChunkRenderTaskSchematic.Type.RESORT_TRANSPARENCY)
@@ -277,8 +268,6 @@ public class ChunkRenderWorkerLitematica implements Runnable
 
 //                    LOGGER.warn("[LW] procesTask() --> futureCallback onSuccess() --> UPDATE");
 //                    compiledChunk.dumpRenderDataDebug();
-                    // On the render thread, after every upload for this task has run: the data and the
-                    // buffers behind it become visible to the draw code in the same step.
                     task.getRenderChunk().setChunkRenderData(compiledChunk);
                 }
 

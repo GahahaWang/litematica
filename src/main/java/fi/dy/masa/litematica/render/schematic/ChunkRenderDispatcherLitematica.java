@@ -203,11 +203,6 @@ public class ChunkRenderDispatcherLitematica
         return ranTasks;
     }
 
-    /**
-     * Drops the uploader's buffers for layers the new mesh no longer uses. Closing them is a render
-     * thread operation, and it is queued after this task's uploads (equal distance, higher sequence)
-     * so that the section keeps drawing its old geometry until the new buffers are in place.
-     */
     protected ListenableFuture<Object> pruneUploaderLater(final ChunkRenderGpuUploader uploader,
                                                           final ChunkRenderDataSchematic compiledChunk,
                                                           final double distanceSq)

@@ -69,9 +69,6 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 	private final RandomSource rand;
 	protected final ReentrantLock chunkRenderLock;
 	protected final ReentrantLock chunkRenderDataLock;
-	// Held for the duration of a mesh compile. A worker and the render thread (via updateChunkNow())
-	// can otherwise end up compiling the same renderer at once, and the compile scribbles over
-	// per-renderer scratch state (existingOverlays, overlayColor, rand, chunkRelativePos).
 	protected final ReentrantLock chunkBuildLock;
 	protected volatile ProfilerFiller profiler;
 	protected final BlockPos.MutableBlockPos position;
@@ -83,7 +80,6 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 
 	private AABB boundingBox;
 	protected Color4f overlayColor;
-	// Compile scratch, not the published state; hasOverlay() reads the published data instead
 	protected boolean compileHasOverlay;
 	private volatile boolean ignoreClientWorldFluids;
 	private volatile boolean ignoreCropAge;
@@ -114,12 +110,6 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 		this.compileHasOverlay = false;
 	}
 
-	/**
-	 * Derived from the published data rather than from the compile's own flag. The compile clears that
-	 * flag when it starts and only raises it again once it emits the first overlay quad, so with the
-	 * compile on a worker thread the draw code would see the section as overlay-less for that whole
-	 * time and skip it.
-	 */
 	public boolean hasOverlay()
 	{
 		return !this.chunkRenderData.isOverlayEmpty();
@@ -132,9 +122,6 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 
 	protected ProfilerFiller getProfiler()
 	{
-		// rebuildChunk()/resortTransparency() run on the worker threads, where the render thread's
-		// cached filler must not be touched. Profiler.get() is thread local and returns the inactive
-		// filler off the render thread.
 		if (!RenderSystem.isOnRenderThread())
 		{
 			return Profiler.get();
@@ -153,12 +140,6 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 		return this.chunkRenderData;
 	}
 
-	/**
-	 * Publishes a finished compile. Called from the upload callback, on the render thread, once the
-	 * new GPU buffers are in place, so that the data the draw code reads and the buffers it draws from
-	 * change over together. A finished compile always wins; there is no point comparing it against
-	 * what it replaces.
-	 */
 	protected void setChunkRenderData(ChunkRenderDataSchematic data)
 	{
 		this.chunkRenderDataLock.lock();
@@ -194,19 +175,16 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 		return this.chunkPosition;
 	}
 
-	/** Y of the 16 block section this renderer covers, in section coordinates. */
 	protected int getSectionY()
 	{
 		return this.position.getY() >> 4;
 	}
 
-	/** Lowest block Y covered by this section. */
 	protected int getSectionMinY()
 	{
 		return this.position.getY();
 	}
 
-	/** Highest block Y covered by this section. */
 	protected int getSectionMaxY()
 	{
 		return this.position.getY() + 15;
@@ -243,10 +221,6 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 		this.chunkPosition = new ChunkPos(chunkX, chunkZ);
 	}
 
-	/**
-	 * Horizontal only, because this is what decides whether a renderer is still inside the view
-	 * distance; a section directly above or below the camera must not be treated as out of range.
-	 */
 	protected double getDistanceSq()
 	{
 		Entity entity = EntityUtils.getCameraEntity();
@@ -262,10 +236,6 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 		return x * x + z * z;
 	}
 
-	/**
-	 * Task queue priority. Unlike {@link #getDistanceSq()} this counts Y, so that of the sections in
-	 * one column the ones at eye level are compiled first.
-	 */
 	protected double getTaskDistanceSq()
 	{
 		Entity entity = EntityUtils.getCameraEntity();
@@ -430,9 +400,6 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 		this.compileHasOverlay = false;
 		this.getProfiler().popPush("rebuild_chunk_start");
 
-		// A superseded compile is told to stop by having its task finished. Anything waiting on the
-		// build lock (clear(), or updateChunkNow() on the render thread) is blocked until this
-		// returns, so the block loop checks often enough not to make them wait out the whole section.
 		boolean cancelled = false;
 
 		synchronized (this.boxes)
@@ -591,8 +558,6 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 
 		if (cancelled)
 		{
-			// The mesh only covers part of the section. A newer compile for this renderer is already
-			// queued, so drop this one rather than publishing geometry with a hole in it.
 			chunkMeshData.clearAll();
 			return;
 		}
@@ -618,9 +583,6 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 		}
 		finally
 		{
-			// Deliberately not published here. This runs on a worker, before the uploads, so swapping
-			// the data in now would leave the draw code reading the new mesh while the GPU still holds
-			// the old buffers. The upload callback publishes it once both sides are ready.
 			this.chunkRenderDataLock.unlock();
 		}
 
@@ -1630,14 +1592,9 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 
 	protected void clear()
 	{
-		// Signal first, wait second. Taking the build lock blocks until an in-flight compile returns,
-		// and this is what makes that compile notice it has been superseded, so doing it the other way
-		// round would wait out the whole section instead of one cancellation check.
 		this.finishCompileTask();
 
 		this.chunkRenderLock.lock();
-		// Waits for any in-flight compile, because the scratch state cleared below (existingOverlays)
-		// is read by the compile as it runs.
 		this.chunkBuildLock.lock();
 
 		try
@@ -1737,8 +1694,6 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 			{
 				IntBoundingBox bb = part.bb;
 
-				// Clamped to this section, so the compile loop only walks the 16 blocks of height this
-				// renderer owns instead of the placement's whole vertical extent
 				if (bb.maxY() < secMinY || bb.minY() > secMaxY)
 				{
 					continue;

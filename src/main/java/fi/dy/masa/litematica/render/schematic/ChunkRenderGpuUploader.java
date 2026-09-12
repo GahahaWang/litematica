@@ -131,11 +131,6 @@ public class ChunkRenderGpuUploader
 		return this.createVertexSorter(vec3d, this.origin());
 	}
 
-	/**
-	 * Builds the new buffers first and only then hands them to the cache, which closes whatever was
-	 * there. The layer is therefore never without something to draw, which matters because the render
-	 * thread can draw a frame in between the individual uploads a rebuild queues.
-	 */
 	protected void uploadBuffersByLayer(ChunkSectionLayer layer, @Nonnull MeshData meshData, boolean useResorting)
 	{
 //        LOGGER.warn("[GPU] uploadBuffersByLayer() Layer [{}], IndexCount [{}]", layer.label(), meshData.drawState().indexCount());
@@ -164,7 +159,6 @@ public class ChunkRenderGpuUploader
         meshData.close();
 	}
 
-	/** Same ordering as {@link #uploadBuffersByLayer}: build first, replace second. */
 	protected void uploadBuffersByType(OverlayRenderType type, @Nonnull MeshData meshData, boolean useResorting)
 	{
 //        LOGGER.warn("[GPU] uploadBuffersByType() Overlay [{}], IndexCount [{}]", type.name(), meshData.drawState().indexCount());
@@ -259,7 +253,6 @@ public class ChunkRenderGpuUploader
         buffer.close();
 	}
 
-	/** Drops the buffers whose layer or overlay type is not part of the freshly compiled mesh. */
 	protected void retainOnly(@Nonnull ChunkRenderDataSchematic compiledChunk)
 	{
 		this.gpuBufferCache.removeUnused(compiledChunk);

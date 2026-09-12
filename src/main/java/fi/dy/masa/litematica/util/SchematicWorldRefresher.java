@@ -135,9 +135,6 @@ public class SchematicWorldRefresher implements IRangeChangeListener
             if (world.getChunkSource().hasChunk(chunkX, chunkZ) &&
                 manager.canHandleChunk(this.mc.level, chunkX, chunkZ))
             {
-                // A single changed block in the client world only affects the overlay of the section
-                // it is in; rebuilding the whole column was both wasted work and visible as a flicker
-                // across every section of it.
                 world.scheduleSectionRendersForBlock(pos, false);
             }
         }

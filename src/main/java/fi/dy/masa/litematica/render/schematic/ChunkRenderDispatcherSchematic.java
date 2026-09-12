@@ -18,10 +18,6 @@ import fi.dy.masa.litematica.world.WorldSchematic;
 
 public class ChunkRenderDispatcherSchematic
 {
-    /**
-     * Inclusive range of section Y coordinates, in section (not block) units. Empty when
-     * {@code min > max}.
-     */
     protected record SectionRange(int min, int max)
     {
         protected static final SectionRange EMPTY = new SectionRange(0, -1);
@@ -172,7 +168,6 @@ public class ChunkRenderDispatcherSchematic
     // Do not call getOrCreateChunkRenderer() from the PM Threads.  This is a work-around.
     // `immediate` is only to be used with 'setBlockDirty()`
 
-    /** Marks every section of the column that a placement reaches into. */
     protected void scheduleChunkRender(int chunkX, int chunkZ, boolean immediate)
     {
         SectionRange range = this.getPlacementSectionRange(chunkX, chunkZ);
@@ -183,7 +178,6 @@ public class ChunkRenderDispatcherSchematic
         }
     }
 
-    /** Marks the one section that owns a changed block, rather than the whole column. */
     protected void scheduleChunkRender(int chunkX, int sectionY, int chunkZ, boolean immediate)
     {
         this.addPendingChunkRender(SectionPos.asLong(chunkX, sectionY, chunkZ), immediate);
