@@ -619,11 +619,6 @@ public class WorldSchematic extends Level
         }
     }
 
-    /**
-     * Marks the section that owns this block, rather than the whole column. The neighbouring section
-     * is marked as well when the block sits on a section boundary, because its faces are culled
-     * against this one.
-     */
     public void scheduleSectionRendersForBlock(BlockPos pos, boolean immediate)
     {
         final int chunkX = pos.getX() >> 4;
