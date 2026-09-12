@@ -113,6 +113,11 @@ public class SchematicPlacementManager
         this.visibleChunksNeedsUpdate = true;
     }
 
+    public boolean isVisibleChunksDirty()
+    {
+        return this.visibleChunksNeedsUpdate;
+    }
+
     protected boolean hasTimeToExecuteMoreTasks()
     {
         return (System.nanoTime() - DataManager.getClientTickStartTime()) <= 35000000L;
@@ -258,6 +263,8 @@ public class SchematicPlacementManager
         {
             this.visibleChunks.clear();
         }
+
+        this.setVisibleSubChunksNeedsUpdate();
     }
 
     public void onClientChunkLoad(int chunkX, int chunkZ)
@@ -365,6 +372,48 @@ public class SchematicPlacementManager
         return this.visibleChunks.size();
     }
 
+    @Nullable
+    public IntBoundingBox getPlacementBoxInChunk(int chunkX, int chunkZ)
+    {
+        List<PlacementPart> parts = this.getPlacementPartsInChunk(chunkX, chunkZ);
+        WorldSchematic worldSchematic = this.worldSupplier.get();
+
+        if (parts.isEmpty() || worldSchematic == null)
+        {
+            return null;
+        }
+
+        int minY = Integer.MAX_VALUE;
+        int maxY = Integer.MIN_VALUE;
+
+        for (PlacementPart part : parts)
+        {
+            minY = Math.min(minY, part.bb.minY());
+            maxY = Math.max(maxY, part.bb.maxY());
+        }
+
+        minY = Math.max(minY, worldSchematic.getMinY());
+        maxY = Math.min(maxY, worldSchematic.getMaxY() - 1);
+
+        if (minY > maxY)
+        {
+            return null;
+        }
+
+        final int minX = chunkX << 4;
+        final int minZ = chunkZ << 4;
+
+        return new IntBoundingBox(minX, minY, minZ, minX + 15, maxY, minZ + 15);
+    }
+
+    @Nullable
+    public IntBoundingBox getRenderedBoxInChunk(int chunkX, int chunkZ, LayerRange range)
+    {
+        IntBoundingBox box = this.getPlacementBoxInChunk(chunkX, chunkZ);
+
+        return box != null ? range.getClampedRenderBoundingBox(box) : null;
+    }
+
     public List<ChunkPos> getAndUpdateVisibleChunks(ChunkPos viewChunk)
     {
         if (this.visibleChunksNeedsUpdate)
@@ -375,27 +424,16 @@ public class SchematicPlacementManager
 
             if (worldSchematic != null)
             {
-                int minY = worldSchematic.getMinY();
-                int maxY = worldSchematic.getMaxY() - 1;
-
                 ImmutableList<ChunkSchematic> values = worldSchematic.getChunkSource().getLoadedValueSet();
 
                 for (ChunkSchematic entry : values)
                 {
                     ChunkPos pos = entry.getPos();
-//                    int minX = ChunkPos.getX(posLong) << 4;
-//                    int minZ = ChunkPos.getZ(posLong) << 4;
-                    int minX = pos.getMinBlockX();
-                    int minZ = pos.getMinBlockZ();
-                    int maxX = pos.getMaxBlockX();
-                    int maxZ = pos.getMaxBlockZ();
 
-                    if (range.intersectsBox(minX, minY, minZ, maxX, maxY, maxZ))
+                    if (entry.getState().atLeast(ChunkSchematicState.LOADED) &&
+                        this.getRenderedBoxInChunk(pos.x(), pos.z(), range) != null)
                     {
-                        if (entry.getState().atLeast(ChunkSchematicState.LOADED))
-                        {
-                            this.visibleChunks.add(pos);
-                        }
+                        this.visibleChunks.add(pos);
                     }
                 }
 
@@ -1200,6 +1238,7 @@ public class SchematicPlacementManager
         this.touchedVolumesInChunk.clear();
         this.chunksPreChange.clear();
         this.visibleChunks.clear();
+        this.setVisibleSubChunksNeedsUpdate();
 
         SchematicHolder.getInstance().clearLoadedSchematics();
     }
