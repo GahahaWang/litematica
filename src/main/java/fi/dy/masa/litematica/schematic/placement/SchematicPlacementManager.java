@@ -75,10 +75,13 @@ public class SchematicPlacementManager
     protected final ConcurrentHashMap<Long, CopyOnWriteArrayList<PlacementPart>> touchedVolumesInChunk;
     protected final Set<ChunkPos> chunksPreChange;
     protected final List<ChunkPos> visibleChunks;
+    protected final Set<ChunkPos> visibleChunkSet;
+    protected final LinkedBlockingQueue<ChunkPos> visibleChunkChanges;
     protected final Supplier<WorldSchematic> worldSupplier;
     protected final LinkedBlockingQueue<PlacementManagerTask> pendingTasks;
     protected ChunkPos lastVisibleChunksSortPos;
     protected volatile boolean visibleChunksNeedsUpdate;
+    private static final int MAX_PENDING_VISIBILITY_CHANGES = 512;
     private final int tickRate = 7;      // in seconds
     private long lastTick;
     private long lastEmptyCheck;
@@ -96,6 +99,8 @@ public class SchematicPlacementManager
         this.touchedVolumesInChunk =  new ConcurrentHashMap<>(4096, 0.9f, 2);
         this.chunksPreChange = new HashSet<>();
         this.visibleChunks = new ArrayList<>();
+        this.visibleChunkSet = new HashSet<>();
+        this.visibleChunkChanges = new LinkedBlockingQueue<>();
         this.pendingTasks = new LinkedBlockingQueue<>();
         this.lastVisibleChunksSortPos = ChunkPos.ZERO;
 
@@ -113,9 +118,20 @@ public class SchematicPlacementManager
         this.visibleChunksNeedsUpdate = true;
     }
 
+    public void markVisibleChunkDirty(int chunkX, int chunkZ)
+    {
+        if (this.visibleChunkChanges.size() >= MAX_PENDING_VISIBILITY_CHANGES)
+        {
+            this.visibleChunksNeedsUpdate = true;
+            return;
+        }
+
+        this.visibleChunkChanges.offer(new ChunkPos(chunkX, chunkZ));
+    }
+
     public boolean isVisibleChunksDirty()
     {
-        return this.visibleChunksNeedsUpdate;
+        return this.visibleChunksNeedsUpdate || !this.visibleChunkChanges.isEmpty();
     }
 
     protected boolean hasTimeToExecuteMoreTasks()
@@ -262,6 +278,8 @@ public class SchematicPlacementManager
         if (!toggle)
         {
             this.visibleChunks.clear();
+            this.visibleChunkSet.clear();
+            this.visibleChunkChanges.clear();
         }
 
         this.setVisibleSubChunksNeedsUpdate();
@@ -363,7 +381,7 @@ public class SchematicPlacementManager
             worldSchematic.unloadEntitiesByChunk(chunkX, chunkZ);
             worldSchematic.getChunkSource().unloadChunk(chunkX, chunkZ);
 //            worldSchematic.scheduleChunkRenders(chunkX, chunkZ, true);
-            this.setVisibleSubChunksNeedsUpdate();
+            this.markVisibleChunkDirty(chunkX, chunkZ);
         }
     }
 
@@ -416,34 +434,79 @@ public class SchematicPlacementManager
 
     public List<ChunkPos> getAndUpdateVisibleChunks(ChunkPos viewChunk)
     {
-        if (this.visibleChunksNeedsUpdate)
+        final WorldSchematic worldSchematic = this.worldSupplier.get();
+        final LayerRange range = DataManager.getRenderLayerRange();
+        boolean rebuilt = false;
+
+        if (worldSchematic == null)
         {
+            this.visibleChunksNeedsUpdate = false;
+            this.visibleChunkChanges.clear();
+        }
+        else if (this.visibleChunksNeedsUpdate)
+        {
+            this.visibleChunksNeedsUpdate = false;
+            this.visibleChunkChanges.clear();
             this.visibleChunks.clear();
-            WorldSchematic worldSchematic = this.worldSupplier.get();
-            LayerRange range = DataManager.getRenderLayerRange();
+            this.visibleChunkSet.clear();
 
-            if (worldSchematic != null)
+            for (ChunkSchematic entry : worldSchematic.getChunkSource().getLoadedValueSet())
             {
-                ImmutableList<ChunkSchematic> values = worldSchematic.getChunkSource().getLoadedValueSet();
+                ChunkPos pos = entry.getPos();
 
-                for (ChunkSchematic entry : values)
+                if (entry.getState().atLeast(ChunkSchematicState.LOADED) &&
+                    this.getRenderedBoxInChunk(pos.x(), pos.z(), range) != null &&
+                    this.visibleChunkSet.add(pos))
                 {
-                    ChunkPos pos = entry.getPos();
-
-                    if (entry.getState().atLeast(ChunkSchematicState.LOADED) &&
-                        this.getRenderedBoxInChunk(pos.x(), pos.z(), range) != null)
-                    {
-                        this.visibleChunks.add(pos);
-                    }
+                    this.visibleChunks.add(pos);
                 }
-
-                this.visibleChunks.sort(new ChunkPosDistanceComparator(viewChunk));
-                this.lastVisibleChunksSortPos = viewChunk;
             }
 
-            this.visibleChunksNeedsUpdate = false;
+            rebuilt = true;
         }
-        else if (viewChunk.equals(this.lastVisibleChunksSortPos) == false)
+        else if (!this.visibleChunkChanges.isEmpty())
+        {
+            ChunkPosDistanceComparator comparator = new ChunkPosDistanceComparator(this.lastVisibleChunksSortPos);
+            Set<ChunkPos> handled = new HashSet<>();
+            Set<ChunkPos> removed = null;
+            ChunkPos pos;
+
+            while ((pos = this.visibleChunkChanges.poll()) != null)
+            {
+                if (!handled.add(pos))
+                {
+                    continue;
+                }
+
+                ChunkSchematic chunk = worldSchematic.getChunkSource().getChunkIfExists(pos.x(), pos.z());
+
+                if (chunk != null && chunk.getState().atLeast(ChunkSchematicState.LOADED) &&
+                    this.getRenderedBoxInChunk(pos.x(), pos.z(), range) != null)
+                {
+                    if (this.visibleChunkSet.add(pos))
+                    {
+                        int index = Collections.binarySearch(this.visibleChunks, pos, comparator);
+                        this.visibleChunks.add(index < 0 ? -index - 1 : index, pos);
+                    }
+                }
+                else if (this.visibleChunkSet.remove(pos))
+                {
+                    if (removed == null)
+                    {
+                        removed = new HashSet<>();
+                    }
+
+                    removed.add(pos);
+                }
+            }
+
+            if (removed != null)
+            {
+                this.visibleChunks.removeAll(removed);
+            }
+        }
+
+        if (rebuilt || viewChunk.equals(this.lastVisibleChunksSortPos) == false)
         {
             this.visibleChunks.sort(new ChunkPosDistanceComparator(viewChunk));
             this.lastVisibleChunksSortPos = viewChunk;
@@ -1238,6 +1301,8 @@ public class SchematicPlacementManager
         this.touchedVolumesInChunk.clear();
         this.chunksPreChange.clear();
         this.visibleChunks.clear();
+        this.visibleChunkSet.clear();
+        this.visibleChunkChanges.clear();
         this.setVisibleSubChunksNeedsUpdate();
 
         SchematicHolder.getInstance().clearLoadedSchematics();

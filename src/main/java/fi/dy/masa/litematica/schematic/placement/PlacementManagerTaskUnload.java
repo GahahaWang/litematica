@@ -36,7 +36,7 @@ public class PlacementManagerTaskUnload extends PlacementManagerTask
 				worldSchematic.unloadEntitiesByChunk(this.cx(), this.cz());
 				worldSchematic.getChunkSource().unloadChunk(this.cx(), this.cz());
 //				worldSchematic.scheduleChunkRenders(this.cx(), this.cz(), true);
-				manager.setVisibleSubChunksNeedsUpdate();
+				manager.markVisibleChunkDirty(this.cx(), this.cz());
 			}
 		};
 	}
