@@ -27,6 +27,7 @@ public class ChunkRenderDispatcherLitematica
     private static final Logger LOGGER = Litematica.LOGGER;
 
     private static final int MAX_PENDING_UPLOADS = 96;
+    private static final long MAX_UPLOAD_NANOS_PER_FRAME = 3000000L;
 
     private final PriorityBlockingQueue<ChunkRenderTaskSchematic> queueChunkUpdates;
     private final Queue<PendingUpload> queueChunkUploads;
@@ -141,14 +142,15 @@ public class ChunkRenderDispatcherLitematica
     {
         boolean ranTasks = false;
         final boolean compileInline = !this.hasRunningWorkers();
-        final boolean unlimited = finishTimeNano == Long.MAX_VALUE;
         final boolean singleStep = finishTimeNano == 0L;
+        final long deadline = compileInline || singleStep ? finishTimeNano : Math.min(finishTimeNano, System.nanoTime() + MAX_UPLOAD_NANOS_PER_FRAME);
+        final boolean unlimited = deadline == Long.MAX_VALUE;
         //LOGGER.warn("[Dispatch] runChunkUploads() - queueChunkUpdates({}) // queueChunkUploads({})", this.queueChunkUpdates.size(), this.queueChunkUploads.size());
 //        profiler.push("run_chunk_uploads");
 
         while (true)
         {
-            if (!unlimited && !singleStep && finishTimeNano < System.nanoTime())
+            if (!unlimited && !singleStep && (compileInline || ranTasks) && deadline < System.nanoTime())
             {
                 break;
             }
