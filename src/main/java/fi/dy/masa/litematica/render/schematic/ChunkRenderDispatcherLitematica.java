@@ -233,9 +233,6 @@ public class ChunkRenderDispatcherLitematica
         try
         {
             final ChunkRenderTaskSchematic generator = renderChunk.makeCompileTaskChunkSchematic(this::getCameraPos);
-
-            generator.addFinishRunnable(() -> ChunkRenderDispatcherLitematica.this.queueChunkUpdates.remove(generator));
-
             boolean flag = this.queueChunkUpdates.offer(generator);
 
             if (!flag)
@@ -314,8 +311,6 @@ public class ChunkRenderDispatcherLitematica
 //                profiler.pop();
                 return flag;
             }
-
-            generator.addFinishRunnable(() -> ChunkRenderDispatcherLitematica.this.queueChunkUpdates.remove(generator));
 
             flag = this.queueChunkUpdates.offer(generator);
         }

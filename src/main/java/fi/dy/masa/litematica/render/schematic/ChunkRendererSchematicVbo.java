@@ -388,6 +388,14 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 			task.getLock().unlock();
 		}
 
+		if (!this.rebuildWorldView())
+		{
+			task.finish();
+			this.getProfiler().pop();
+			this.profiler = null;
+			return;
+		}
+
 		pack.builderCache().clearAll();
 
 		BlockPos posChunk = this.position;
@@ -511,6 +519,15 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 				}
 
 				blockRenderer.disableCache();
+
+				if (cancelled)
+				{
+					this.getProfiler().pop();
+					this.profiler = null;
+					chunkMeshData.clearAll();
+					return;
+				}
+
 				Set<ChunkSectionLayer> usedBlockLayers = new HashSet<>();
 
 				this.getProfiler().popPush("rebuild_chunk_layers");
@@ -565,12 +582,6 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 
 		this.getProfiler().pop();
 		this.profiler = null;
-
-		if (cancelled)
-		{
-			chunkMeshData.clearAll();
-			return;
-		}
 
 		this.chunkRenderDataLock.lock();
 
@@ -1529,7 +1540,6 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 		{
 			//if (GuiBase.isCtrlDown()) System.out.printf("makeCompileTaskChunk()\n");
 			this.finishCompileTask();
-			this.rebuildWorldView();
 			this.compileTask = new ChunkRenderTaskSchematic(this, ChunkRenderTaskSchematic.Type.REBUILD_CHUNK, cameraPosSupplier, this.getTaskDistanceSq());
 			generator = this.compileTask;
 		}
@@ -1678,15 +1688,20 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 		return count;
 	}
 
-	private void rebuildWorldView()
+	private boolean rebuildWorldView()
 	{
+		ClientLevel worldClient = Minecraft.getInstance().level;
+
+		if (worldClient == null)
+		{
+			return false;
+		}
+
 		synchronized (this.boxes)
 		{
 			this.ignoreClientWorldFluids = Configs.Visuals.IGNORE_EXISTING_FLUIDS.getBooleanValue();
 			this.ignoreCropAge = Configs.Visuals.IGNORE_CROP_AGE.getBooleanValue();
 			this.ignoreBlockRegistry = new IgnoreBlockRegistry();
-			ClientLevel worldClient = Minecraft.getInstance().level;
-			assert worldClient != null;
 			this.schematicWorldView = new ChunkCacheSchematic(this.world, worldClient, this.position, 2);
 			this.clientWorldView = new ChunkCacheSchematic(worldClient, worldClient, this.position, 2);
 			this.boxes.clear();
@@ -1710,6 +1725,8 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 				                                    bb.maxX(), Math.min(bb.maxY(), secMaxY), bb.maxZ()));
 			}
 		}
+
+		return true;
 	}
 
 	@Override

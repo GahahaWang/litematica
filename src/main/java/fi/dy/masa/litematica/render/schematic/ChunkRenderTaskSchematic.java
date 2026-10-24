@@ -39,7 +39,7 @@ public class ChunkRenderTaskSchematic implements Comparable<ChunkRenderTaskSchem
         this.distanceSq = distanceSqIn;
 	    this.status = ChunkRenderTaskSchematic.Status.PENDING;
         this.chunkRenderer = new AtomicReference<>(renderChunkIn);
-        this.chunkRenderData = new AtomicReference<>(new ChunkRenderDataSchematic());
+        this.chunkRenderData = new AtomicReference<>();
 //        LOGGER.warn("[Task] init() type: [{}]", this.type.name());
     }
 
