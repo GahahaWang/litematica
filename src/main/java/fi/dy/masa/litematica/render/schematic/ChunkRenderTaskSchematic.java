@@ -5,10 +5,12 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import com.google.common.collect.Lists;
 import com.google.common.primitives.Doubles;
 import org.apache.logging.log4j.Logger;
 
+import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.Vec3;
 
@@ -26,6 +28,7 @@ public class ChunkRenderTaskSchematic implements Comparable<ChunkRenderTaskSchem
     private final double distanceSq;
     private volatile ChunkRenderTaskSchematic.Status status;
     private volatile boolean finished;
+    @Nullable private volatile ByteBufferBuilder.Result translucentIndexBuffer;
 
     public ChunkRenderTaskSchematic(@Nonnull ChunkRendererSchematicVbo renderChunkIn, ChunkRenderTaskSchematic.Type typeIn, Supplier<Vec3> cameraPosSupplier, double distanceSqIn)
     {
@@ -63,6 +66,17 @@ public class ChunkRenderTaskSchematic implements Comparable<ChunkRenderTaskSchem
     protected ChunkPos getChunkPos()
     {
         return this.getRenderChunk().getChunkPos();
+    }
+
+    @Nullable
+    protected ByteBufferBuilder.Result getTranslucentIndexBuffer()
+    {
+        return this.translucentIndexBuffer;
+    }
+
+    protected void setTranslucentIndexBuffer(@Nullable ByteBufferBuilder.Result indexBuffer)
+    {
+        this.translucentIndexBuffer = indexBuffer;
     }
 
     protected void setChunkRenderData(ChunkRenderDataSchematic data)

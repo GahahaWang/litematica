@@ -21,9 +21,11 @@ import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
+import net.minecraft.client.renderer.chunk.TranslucencyPointOfView;
 import net.minecraft.client.renderer.chunk.VisGraph;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.util.RandomSource;
@@ -180,6 +182,11 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 		return this.position.getY() >> 4;
 	}
 
+	protected long getSectionNode()
+	{
+		return SectionPos.asLong(this.position.getX() >> 4, this.position.getY() >> 4, this.position.getZ() >> 4);
+	}
+
 	protected int getSectionMinY()
 	{
 		return this.position.getY();
@@ -289,19 +296,15 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 		if (!data.isBlockLayerEmpty(layerTranslucent) && resortBlocks)
 		{
 			this.getProfiler().popPush("resort_blocks");
+			MeshData.SortState sortState = chunkMeshData.getTransparentSortingDataForBlockLayer(layerTranslucent);
 
-			if (chunkMeshData.hasMeshData(layerTranslucent))
+			if (sortState != null)
 			{
 				try
 				{
-					this.resortRenderBlocks(layerTranslucent, x, y, z, data, chunkMeshData, pack);
-
-					ChunkMeshDataSchematic oldData = data.updateMeshDataCache(chunkMeshData);
-
-					if (oldData != null)
-					{
-						oldData.clearAll();
-					}
+					ByteBufferBuilder allocator = pack.allocatorCache().getAllocator(layerTranslucent);
+					task.setTranslucentIndexBuffer(sortState.buildSortedIndexBuffer(allocator, VertexSorting.byDistance(x, y, z)));
+					chunkMeshData.setTranslucencyPointOfView(TranslucencyPointOfView.of(cameraPos, this.getSectionNode()));
 				}
 				catch (Exception e)
 				{
@@ -550,6 +553,11 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 				chunkMeshData.updateVisibility(visGraph);
 				chunkMeshData.compileLayerDrawStates(usedBlockLayers);
 				chunkMeshData.compileOverlayDrawStates(this.existingOverlays);
+
+				if (chunkMeshData.hasTransparentSortingDataForBlockLayer(ChunkSectionLayer.TRANSLUCENT))
+				{
+					chunkMeshData.setTranslucencyPointOfView(TranslucencyPointOfView.of(cameraPos, this.getSectionNode()));
+				}
 			}
 		}
 
@@ -1539,13 +1547,8 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 
 		try
 		{
-			if (this.compileTask == null || this.compileTask.getStatus() != ChunkRenderTaskSchematic.Status.PENDING)
+			if (this.compileTask == null || this.compileTask.getStatus() == ChunkRenderTaskSchematic.Status.DONE)
 			{
-				if (this.compileTask != null && this.compileTask.getStatus() != ChunkRenderTaskSchematic.Status.DONE)
-				{
-					this.compileTask.finish();
-				}
-
 				if (!this.chunkRenderData.isEmpty())
 				{
 					this.compileTask = new ChunkRenderTaskSchematic(this, ChunkRenderTaskSchematic.Type.RESORT_TRANSPARENCY, cameraPosSupplier, this.getTaskDistanceSq());

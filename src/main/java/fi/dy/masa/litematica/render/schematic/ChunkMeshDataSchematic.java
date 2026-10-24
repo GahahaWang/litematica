@@ -10,6 +10,7 @@ import org.jspecify.annotations.NonNull;
 import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.renderpearl.api.pipeline.IndexType;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
+import net.minecraft.client.renderer.chunk.TranslucencyPointOfView;
 import net.minecraft.client.renderer.chunk.VisGraph;
 import net.minecraft.client.renderer.chunk.VisibilitySet;
 import net.minecraft.core.Direction;
@@ -112,6 +113,7 @@ public class ChunkMeshDataSchematic implements AutoCloseable
 	private final List<BlockEntity> noCullBlockEntities;
 	private VisibilitySet visibility;
 //    private TranslucencyPointOfView translucentPov;
+	private volatile TranslucencyPointOfView translucencyPointOfView;
 	private long timeBuilt;
 
 	protected ChunkMeshDataSchematic()
@@ -339,6 +341,16 @@ public class ChunkMeshDataSchematic implements AutoCloseable
 		this.visibility = visGraph.resolve();
 	}
 
+	public boolean isDifferentPointOfView(TranslucencyPointOfView pointOfView)
+	{
+		return !pointOfView.equals(this.translucencyPointOfView);
+	}
+
+	protected void setTranslucencyPointOfView(TranslucencyPointOfView pointOfView)
+	{
+		this.translucencyPointOfView = pointOfView;
+	}
+
 //    public TranslucencyPointOfView getTranslucencyPointOfView()
 //    {
 //        return this.translucentPov;
@@ -381,6 +393,7 @@ public class ChunkMeshDataSchematic implements AutoCloseable
 
 		this.blockEntities.clear();
 		this.noCullBlockEntities.clear();
+		this.translucencyPointOfView = null;
 		this.timeBuilt = 0L;
 	}
 

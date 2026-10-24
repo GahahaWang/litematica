@@ -38,6 +38,7 @@ import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayerGroup;
+import net.minecraft.client.renderer.chunk.TranslucencyPointOfView;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
@@ -46,6 +47,7 @@ import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.ARGB;
 import net.minecraft.util.RandomSource;
@@ -126,6 +128,7 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
     private final IChunkRendererFactory renderChunkFactory;
 
     private final HashMap<Vec3, UUID> renderedEntities;
+    private final TranslucencyPointOfView translucencyPointOfView;
     private int renderDistanceChunks;
     private int renderEntitiesStartupCounter;
     private int countEntitiesTotal;
@@ -145,6 +148,7 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
 	    this.renderInfos = new ArrayList<>(1024);
 	    this.renderInfoChunks = new LinkedHashSet<>();
         this.renderedEntities = new HashMap<>();
+        this.translucencyPointOfView = new TranslucencyPointOfView();
 		this.schematicRenderState = this.getSchematicRenderState();
 	    this.chunksToUpdate = new LinkedHashSet<>();
         this.profiler = null;
@@ -979,18 +983,41 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
         double diffY = y - this.lastTranslucentSortY;
         double diffZ = z - this.lastTranslucentSortZ;
 
-        if (diffX * diffX + diffY * diffY + diffZ * diffZ > 1.0D)
+        if (diffX * diffX + diffY * diffY + diffZ * diffZ > 1.0D &&
+            Configs.Visuals.RENDER_ENABLE_TRANSLUCENT_RESORTING.getBooleanValue())
         {
             this.lastTranslucentSortX = x;
             this.lastTranslucentSortY = y;
             this.lastTranslucentSortZ = z;
+            final int cameraSectionX = SectionPos.blockToSectionCoord(x);
+            final int cameraSectionY = SectionPos.blockToSectionCoord(y);
+            final int cameraSectionZ = SectionPos.blockToSectionCoord(z);
             int h = 0;
 
             for (ChunkRendererSchematicVbo chunkRenderer : this.renderInfos)
             {
-               if ((chunkRenderer.getChunkRenderData().isBlockLayerStarted(ChunkSectionLayer.TRANSLUCENT) ||
-                    (!chunkRenderer.getChunkRenderData().isEmpty() && chunkRenderer.hasOverlay())) && h++ < TRANSLUCENT_RESORTS_PER_MOVE)
+                final ChunkRenderDataSchematic data = chunkRenderer.getChunkRenderData();
+
+                if (!data.isBlockLayerStarted(ChunkSectionLayer.TRANSLUCENT))
                 {
+                    continue;
+                }
+
+                final BlockPos origin = chunkRenderer.getOrigin();
+                final boolean nearby = Math.abs((origin.getX() >> 4) - cameraSectionX) <= 1 &&
+                                       Math.abs((origin.getY() >> 4) - cameraSectionY) <= 1 &&
+                                       Math.abs((origin.getZ() >> 4) - cameraSectionZ) <= 1;
+
+                this.translucencyPointOfView.set(cameraPos, chunkRenderer.getSectionNode());
+
+                if (nearby || this.translucencyPointOfView.isAxisAligned() ||
+                    data.getMeshDataCache().isDifferentPointOfView(this.translucencyPointOfView))
+                {
+                    if (h++ >= TRANSLUCENT_RESORTS_PER_MOVE)
+                    {
+                        break;
+                    }
+
                     this.renderDispatcher.updateTransparencyLater(chunkRenderer);
                 }
             }

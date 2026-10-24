@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 import javax.annotation.Nullable;
+import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import net.minecraft.CrashReport;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
@@ -182,7 +183,7 @@ public class ChunkRenderWorkerLitematica implements Runnable
                     {
                         //if (GuiBase.isCtrlDown()) System.out.printf("REBUILD_CHUNK pre uploadChunkBlocks()\n");
 //                        LOGGER.warn("[LW] REBUILD_CHUNK pre uploadChunkBlocks({})", layer.label());
-                        futuresList.add(this.chunkRenderDispatcher.uploadChunkBlocks(layer, compiledChunk, pack, uploader, task.getDistanceSq(), false));
+                        futuresList.add(this.chunkRenderDispatcher.uploadChunkBlocks(layer, compiledChunk, uploader, task.getDistanceSq()));
                     }
                 }
 
@@ -192,7 +193,7 @@ public class ChunkRenderWorkerLitematica implements Runnable
                     {
                         //if (GuiBase.isCtrlDown()) System.out.printf("REBUILD_CHUNK pre uploadChunkOverlay()\n");
 //                        LOGGER.warn("[LW] REBUILD_CHUNK pre uploadChunkOverlay({})", type.name());
-                        futuresList.add(this.chunkRenderDispatcher.uploadChunkOverlay(type, compiledChunk, pack, uploader, task.getDistanceSq(), false));
+                        futuresList.add(this.chunkRenderDispatcher.uploadChunkOverlay(type, compiledChunk, uploader, task.getDistanceSq()));
                     }
                 }
 
@@ -201,20 +202,13 @@ public class ChunkRenderWorkerLitematica implements Runnable
             else if (taskType == ChunkRenderTaskSchematic.Type.RESORT_TRANSPARENCY)
             {
 //                LOGGER.warn("[LW] (RESORT_TRANSPARENCY) --> Schedule Uploads");
-                ChunkSectionLayer layer = ChunkSectionLayer.TRANSLUCENT;
+                ByteBufferBuilder.Result indexBuffer = task.getTranslucentIndexBuffer();
 
-                if (compiledChunk.isBlockLayerEmpty(layer) == false)
+                if (indexBuffer != null)
                 {
                     //System.out.printf("RESORT_TRANSPARENCY pre uploadChunkBlocks(%s)\n", layer.toString());
 //                    LOGGER.warn("[LW] RESORT_TRANSPARENCY pre uploadChunkBlocks({})", layer.label());
-                    futuresList.add(this.chunkRenderDispatcher.uploadChunkBlocks(layer, compiledChunk, pack, uploader, task.getDistanceSq(), true));
-                }
-
-                if (compiledChunk.isOverlayTypeEmpty(OverlayRenderType.QUAD) == false)
-                {
-                    //if (GuiBase.isCtrlDown()) System.out.printf("RESORT_TRANSPARENCY pre uploadChunkOverlay()\n");
-//                    LOGGER.warn("[LW] RESORT_TRANSPARENCY pre uploadChunkOverlay({})", OverlayRenderType.QUAD.name());
-                    futuresList.add(this.chunkRenderDispatcher.uploadChunkOverlay(OverlayRenderType.QUAD, compiledChunk, pack, uploader, task.getDistanceSq(), true));
+                    futuresList.add(this.chunkRenderDispatcher.uploadTranslucentIndexLater(ChunkSectionLayer.TRANSLUCENT, indexBuffer, uploader, task.getDistanceSq()));
                 }
             }
 
