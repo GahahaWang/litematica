@@ -1,5 +1,6 @@
 package fi.dy.masa.litematica.schematic.placement;
 
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
 import net.minecraft.world.level.ChunkPos;
@@ -9,6 +10,8 @@ import fi.dy.masa.litematica.world.WorldSchematic;
 
 public abstract class PlacementManagerTask extends ThreadTaskBase
 {
+	private static final AtomicLong SEQUENCE = new AtomicLong();
+	private final long sequence = SEQUENCE.getAndIncrement();
 	private final Supplier<WorldSchematic> worldSupplier;
 	private final int chunkX;
 	private final int chunkZ;
@@ -68,6 +71,11 @@ public abstract class PlacementManagerTask extends ThreadTaskBase
 	protected Long asLong()
 	{
 		return this.chunkLong;
+	}
+
+	protected long sequence()
+	{
+		return this.sequence;
 	}
 
 	protected abstract Runnable buildTask();
