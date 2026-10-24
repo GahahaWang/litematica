@@ -36,7 +36,13 @@ public class ChunkRenderGpuDispatcher
 
 	protected ChunkRenderGpuUploader addOrGetUploader(final int cx, final int sy, final int cz)
 	{
-		final long index = SectionPos.asLong(cx, sy, cz);
+		final Long index = SectionPos.asLong(cx, sy, cz);
+		ChunkRenderGpuUploader existing = this.uploaders.get(index);
+
+		if (existing != null)
+		{
+			return existing;
+		}
 
 		try
 		{

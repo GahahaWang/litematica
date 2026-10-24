@@ -20,7 +20,6 @@ import com.mojang.blaze3d.textures.FilterMode;
 import com.mojang.blaze3d.textures.GpuSampler;
 import com.mojang.blaze3d.textures.GpuTextureView;
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.Camera;
 import net.minecraft.client.CameraType;
@@ -760,6 +759,7 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
         }
 
         boolean startedDrawing = false;
+        final ChunkSectionLayer[] layers = ChunkSectionLayer.values();
 
         profiler.popPush("layer_iteration");
         this.profiler = profiler;
@@ -768,17 +768,28 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
         {
             final ChunkRendererSchematicVbo renderer = this.renderInfos.get(i);
             final ChunkRenderDataSchematic data = renderer.getChunkRenderData();
+
+            if (data.isBlockLayerEmpty())
+            {
+                continue;
+            }
+
             final ChunkMeshDataSchematic chunkMeshData = data.getMeshDataCache();
             final BlockPos chunkOrigin = renderer.getOrigin();
             final ChunkPos chunkPos = renderer.getChunkPos();
-            final ChunkRenderGpuUploader gpuUploader = this.chunkRendererGpuDispatcher.addOrGetUploader(chunkPos.x(), renderer.getSectionY(), chunkPos.z());
+            final ChunkRenderGpuUploader gpuUploader = this.chunkRendererGpuDispatcher.getUploader(chunkPos.x(), renderer.getSectionY(), chunkPos.z());
 //            long now = System.currentTimeMillis();
 //            int uboIndex = -1;
 
-            for (ChunkSectionLayer layer : ChunkSectionLayer.values())
+            if (gpuUploader == null)
             {
-                profiler.popPush("layer_"+ layer.label());
+                continue;
+            }
 
+            BiConsumer<GpuBufferSlice[], RenderPass.UniformUploader> transformUploader = null;
+
+            for (ChunkSectionLayer layer : layers)
+            {
                 if (!data.isBlockLayerEmpty(layer))
                 {
                     ChunkRenderGpuBuffers buffers = gpuUploader.buffersOrNull(layer);
@@ -808,16 +819,19 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
                         indexType = buffers.getIndexType();
                     }
 
-                    int pos = transformValues.size();
+                    if (transformUploader == null)
+                    {
+                        final int pos = transformValues.size();
 
-                    VertexFormat vf = layer.pipeline().getVertexFormatBinding(0);
+                        transformValues.add(new DynamicUniforms.Transform(
+                                matrix4fc,
+                                colorMod,
+                                new Vector3f((float) (chunkOrigin.getX() - cameraX), (float) (chunkOrigin.getY() - cameraY), (float) (chunkOrigin.getZ() - cameraZ)),
+                                texMatrix
+                        ));
 
-                    transformValues.add(new DynamicUniforms.Transform(
-                            matrix4fc,
-                            colorMod,
-                            new Vector3f((float) (chunkOrigin.getX() - cameraX), (float) (chunkOrigin.getY() - cameraY), (float) (chunkOrigin.getZ() - cameraZ)),
-                            texMatrix
-                    ));
+                        transformUploader = (slices, uploader) -> uploader.upload("DynamicTransforms", slices[pos]);
+                    }
 
                     renderMap.get(layer).add(
                             new RenderPass.Draw<>(
@@ -827,8 +841,7 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
                                      0,
                                      buffers.getIndexCount(),
                                      0,
-                                     (slices, uploader) ->
-                                             uploader.upload("DynamicTransforms", ((GpuBufferSlice[]) slices)[pos])
+                                     transformUploader
                              ));
 
                     startedDrawing = true;
