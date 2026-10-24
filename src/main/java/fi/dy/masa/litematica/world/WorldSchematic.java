@@ -609,6 +609,14 @@ public class WorldSchematic extends Level
         }
     }
 
+	public void scheduleChunkRenders(int chunkX, int chunkZ, int minSectionY, int maxSectionY)
+    {
+        if (this.worldRenderer != null)
+        {
+            this.worldRenderer.scheduleChunkRenders(chunkX, chunkZ, minSectionY, maxSectionY, false);
+        }
+    }
+
 	public void scheduleSectionRenders(int chunkX, int sectionY, int chunkZ, boolean immediate)
     {
         if (this.worldRenderer != null)

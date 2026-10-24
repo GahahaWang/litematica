@@ -1616,6 +1616,16 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
     }
 
     @Override
+    public void scheduleChunkRenders(int chunkX, int chunkZ, int minSectionY, int maxSectionY, boolean immediate)
+    {
+        if (Configs.Visuals.ENABLE_RENDERING.getBooleanValue() &&
+            Configs.Visuals.ENABLE_SCHEMATIC_RENDERING.getBooleanValue())
+        {
+            this.chunkRendererDispatcher.scheduleChunkRender(chunkX, chunkZ, minSectionY, maxSectionY, immediate);
+        }
+    }
+
+    @Override
     public void scheduleSectionRender(int chunkX, int sectionY, int chunkZ, boolean immediate)
     {
         if (Configs.Visuals.ENABLE_RENDERING.getBooleanValue() &&

@@ -69,13 +69,15 @@ public class SchematicWorldRefresher implements IRangeChangeListener
             SchematicPlacementManager manager = DataManager.getSchematicPlacementManager();
             manager.setVisibleSubChunksNeedsUpdate();
             ImmutableList<ChunkPos> keySet = world.getChunkSource().getLoadedNonEmptyChunkPosSet();
+            final int minSectionY = (int) ((Math.min(minY, maxY) - 1L) >> 4);
+            final int maxSectionY = (int) ((Math.max(minY, maxY) + 1L) >> 4);
 
             for (ChunkPos pos : keySet)
             {
                 // Only mark chunks that are actually rendered (if the schematic world contains more chunks)
                 if (manager.canHandleChunk(this.mc.level, pos.x(), pos.z()))
                 {
-                    world.scheduleChunkRenders(pos.x(), pos.z());
+                    world.scheduleChunkRenders(pos.x(), pos.z(), minSectionY, maxSectionY);
                 }
             }
         }

@@ -162,9 +162,16 @@ public class ChunkRenderDispatcherSchematic
 
     protected void scheduleChunkRender(int chunkX, int chunkZ, boolean immediate)
     {
-        SectionRange range = this.getPlacementSectionRange(chunkX, chunkZ);
+        this.scheduleChunkRender(chunkX, chunkZ, Integer.MIN_VALUE, Integer.MAX_VALUE, immediate);
+    }
 
-        for (int sectionY = range.min(); sectionY <= range.max(); sectionY++)
+    protected void scheduleChunkRender(int chunkX, int chunkZ, int minSectionY, int maxSectionY, boolean immediate)
+    {
+        SectionRange range = this.getPlacementSectionRange(chunkX, chunkZ);
+        final int min = Math.max(range.min(), minSectionY);
+        final int max = Math.min(range.max(), maxSectionY);
+
+        for (int sectionY = min; sectionY <= max; sectionY++)
         {
             this.addPendingChunkRender(SectionPos.asLong(chunkX, sectionY, chunkZ), immediate);
         }
