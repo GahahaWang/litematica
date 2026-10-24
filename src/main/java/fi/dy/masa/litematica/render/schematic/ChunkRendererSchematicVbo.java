@@ -82,6 +82,8 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 
 	private AABB boundingBox;
 	protected Color4f overlayColor;
+	private Color4f opaqueOverlayColorSource;
+	private Color4f opaqueOverlayColor;
 	protected boolean compileHasOverlay;
 	private volatile boolean ignoreClientWorldFluids;
 	private volatile boolean ignoreCropAge;
@@ -432,7 +434,6 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 				float x = (float) cameraPos.x - this.position.getX();
 				float y = (float) cameraPos.y - this.position.getY();
 				float z = (float) cameraPos.z - this.position.getZ();
-				int bottomY = this.position.getY();
 
 				this.getProfiler().popPush("rebuild_chunk_boxes");
 				IBlockOutputSchematic blockOutput = (bx, by, bz, quad, inst) ->
@@ -511,8 +512,7 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 						// Fluid models and the overlay use the VertexConsumer#vertex(x, y, z) method.
 						// Fluid rendering and the overlay do not use the MatrixStack.
 						// Block models use the VertexConsumer#quad() method, and they use the MatrixStack.
-						Vec3 offset = new Vec3(posMutable.getX() & 0xF, posMutable.getY() - bottomY, posMutable.getZ() & 0xF);
-						this.renderBlocksAndOverlay(blockRenderer, fluidRenderer, posMutable, data, chunkMeshData, pack, blockOutput, offset, visGraph);
+						this.renderBlocksAndOverlay(blockRenderer, fluidRenderer, posMutable, data, chunkMeshData, pack, blockOutput, visGraph);
 					}
 				}
 
@@ -618,7 +618,7 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 	                                      @Nonnull ChunkMeshDataSchematic chunkMeshData,
 	                                      ChunkRenderDispatcherBuffers pack,
 	                                      IBlockOutputSchematic blockOutput,
-	                                      Vec3 offset, VisGraph visGraph)
+	                                      VisGraph visGraph)
 	{
 		BlockState stateSchematic = this.schematicWorldView.getBlockState(pos);
 		BlockState stateClient = this.clientWorldView.getBlockState(pos);
@@ -674,6 +674,7 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 			if (stateSchematic.getRenderShape() == RenderShape.MODEL)
 			{
 				this.getProfiler().popPush("render_build_blocks");
+				Vec3 offset = new Vec3(pos.getX() & 0xF, pos.getY() - this.position.getY(), pos.getZ() & 0xF);
 				this.worldRenderer.renderBlock(blockRenderer, this.schematicWorldView, stateSchematic, pos, offset, blockOutput);
 
 				if (clientHasAir)
@@ -752,6 +753,7 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 		boolean useDefault = false;
 		BlockPos.MutableBlockPos relPos = this.getChunkRelativePosition(pos);
 		OverlayRenderType overlayType;
+		List<BlockStateModelPart> modelParts = null;
 //        LOGGER.error("[VBO] renderOverlay: type: [{}] (bool: {}), relPos: [{}] // stateSchematic: [{}]", type.name(), missing, relPos.toShortString(), stateSchematic.toString());
 
 		if (Configs.Visuals.SCHEMATIC_OVERLAY_ENABLE_SIDES.getBooleanValue())
@@ -769,7 +771,7 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 			{
 				this.getProfiler().popPush("cull_inner_sides");
 				BlockPos.MutableBlockPos posMutable = new BlockPos.MutableBlockPos();
-				List<BlockStateModelPart> modelParts = this.worldRenderer.getModelParts(relPos, stateSchematic, this.rand);
+				modelParts = this.worldRenderer.getModelParts(relPos, stateSchematic, this.rand);
 
 				if (RenderUtils.hasQuads(modelParts))
 				{
@@ -830,7 +832,7 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 				if (missing && Configs.Visuals.SCHEMATIC_OVERLAY_MODEL_SIDES.getBooleanValue())
 				{
 					this.getProfiler().popPush("render_model_sides");
-					List<BlockStateModelPart> modelParts = this.worldRenderer.getModelParts(relPos, stateSchematic, this.rand);
+					modelParts = this.worldRenderer.getModelParts(relPos, stateSchematic, this.rand);
 
 					if (RenderUtils.hasQuads(modelParts))
 					{
@@ -880,7 +882,7 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 				data.setOverlayTypeStarted(overlayType);
 			}
 
-			Color4f overlayColor = new Color4f(this.overlayColor.r, this.overlayColor.g, this.overlayColor.b, 1f);
+			Color4f overlayColor = this.getOpaqueOverlayColor();
 			float lineWidth = 1.0f;
 
 			this.getProfiler().popPush("cull_inner_sides");
@@ -939,7 +941,11 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
                          */
 
 						this.getProfiler().popPush("render_model_batched");
-						List<BlockStateModelPart> modelParts = this.worldRenderer.getModelParts(relPos, stateSchematic, this.rand);
+
+						if (modelParts == null)
+						{
+							modelParts = this.worldRenderer.getModelParts(relPos, stateSchematic, this.rand);
+						}
 
 						if (RenderUtils.hasQuads(modelParts))
 						{
@@ -966,7 +972,11 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 				if (missing && Configs.Visuals.SCHEMATIC_OVERLAY_MODEL_OUTLINE.getBooleanValue())
 				{
 					this.getProfiler().popPush("render_model_batched");
-					List<BlockStateModelPart> modelParts = this.worldRenderer.getModelParts(relPos, stateSchematic, this.rand);
+
+					if (modelParts == null)
+					{
+						modelParts = this.worldRenderer.getModelParts(relPos, stateSchematic, this.rand);
+					}
 
 					if (RenderUtils.hasQuads(modelParts))
 					{
@@ -1007,6 +1017,17 @@ public class ChunkRendererSchematicVbo implements AutoCloseable
 	protected BlockPos.MutableBlockPos getChunkRelativePosition(BlockPos pos)
 	{
 		return this.chunkRelativePos.set(pos.getX() & 0xF, pos.getY() - this.position.getY(), pos.getZ() & 0xF);
+	}
+
+	private Color4f getOpaqueOverlayColor()
+	{
+		if (this.opaqueOverlayColorSource != this.overlayColor)
+		{
+			this.opaqueOverlayColorSource = this.overlayColor;
+			this.opaqueOverlayColor = new Color4f(this.overlayColor.r, this.overlayColor.g, this.overlayColor.b, 1f);
+		}
+
+		return this.opaqueOverlayColor;
 	}
 
 	protected void renderOverlayReducedEdges(BlockPos pos, OverlayType[][][] adjTypes, OverlayType typeSelf, float lineWidth, BufferBuilder bufferOverlayOutlines)

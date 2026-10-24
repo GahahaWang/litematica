@@ -731,6 +731,7 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
         }
 
         boolean startedDrawing = false;
+        final ChunkSectionLayer[] layers = ChunkSectionLayer.values();
 
         profiler.popPush("layer_iteration");
         this.profiler = profiler;
@@ -739,17 +740,28 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
         {
             final ChunkRendererSchematicVbo renderer = this.renderInfos.get(i);
             final ChunkRenderDataSchematic data = renderer.getChunkRenderData();
+
+            if (data.isBlockLayerEmpty())
+            {
+                continue;
+            }
+
             final ChunkMeshDataSchematic chunkMeshData = data.getMeshDataCache();
             final BlockPos chunkOrigin = renderer.getOrigin();
             final ChunkPos chunkPos = renderer.getChunkPos();
-            final ChunkRenderGpuUploader gpuUploader = this.chunkRendererGpuDispatcher.addOrGetUploader(chunkPos.x(), renderer.getSectionY(), chunkPos.z());
+            final ChunkRenderGpuUploader gpuUploader = this.chunkRendererGpuDispatcher.getUploader(chunkPos.x(), renderer.getSectionY(), chunkPos.z());
 //            long now = System.currentTimeMillis();
 //            int uboIndex = -1;
 
-            for (ChunkSectionLayer layer : ChunkSectionLayer.values())
+            if (gpuUploader == null)
             {
-                profiler.popPush("layer_"+ layer.label());
+                continue;
+            }
 
+            BiConsumer<GpuBufferSlice[], RenderPass.UniformUploader> transformUploader = null;
+
+            for (ChunkSectionLayer layer : layers)
+            {
                 if (!data.isBlockLayerEmpty(layer))
                 {
                     ChunkRenderGpuBuffers buffers = gpuUploader.buffersOrNull(layer);
@@ -779,14 +791,17 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
                         indexType = buffers.getIndexType();
                     }
 
-                    List<RenderPass.Draw<GpuBufferSlice[]>> dest = renderMap.get(layer);
-                    int pos = transformValues.size();
-//                    VertexFormat vf = layer.pipeline(false).getVertexFormatBinding(0);
-                    Vector3fc offset = new Vector3f((float) (chunkOrigin.getX() - cameraX), (float) (chunkOrigin.getY() - cameraY), (float) (chunkOrigin.getZ() - cameraZ));
+                    if (transformUploader == null)
+                    {
+                        final int pos = transformValues.size();
+                        Vector3fc offset = new Vector3f((float) (chunkOrigin.getX() - cameraX), (float) (chunkOrigin.getY() - cameraY), (float) (chunkOrigin.getZ() - cameraZ));
 
-                    transformValues.add(new DynamicGpuData.Transform(matrix4fc, colorMod, offset, texMatrix));
+                        transformValues.add(new DynamicGpuData.Transform(matrix4fc, colorMod, offset, texMatrix));
 
-                    dest.add(
+                        transformUploader = (slices, uploader) -> uploader.setUniform("DynamicTransforms", slices[pos]);
+                    }
+
+                    renderMap.get(layer).add(
                             new RenderPass.Draw<>(
                                      0,
                                      buffers.getVertexBuffer(),
@@ -794,8 +809,7 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
                                      0,
                                      buffers.getIndexCount(),
                                      0,
-                                     (slices, uploader) ->
-                                             uploader.setUniform("DynamicTransforms", ((GpuBufferSlice[]) slices)[pos])
+                                     transformUploader
                              ));
 
                     startedDrawing = true;

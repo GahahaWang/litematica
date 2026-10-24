@@ -102,7 +102,6 @@ public class BlockModelRendererSchematic
 	{
 		BlockModelCacheSchematic.INSTANCE.rand().setSeed(seed);
 		modelIn.collectParts(BlockModelCacheSchematic.INSTANCE.rand(), this.parts);
-		this.mutablePos = posIn.mutable();
 
 		if (!this.parts.isEmpty())
 		{
@@ -162,7 +161,7 @@ public class BlockModelRendererSchematic
 
 					if (!quads.isEmpty())
 					{
-						BlockPos relPos = this.mutablePos.setWithOffset(posIn, side).immutable();
+						BlockPos relPos = this.mutablePos.setWithOffset(posIn, side);
 
 						if (!valid)
 						{
@@ -220,7 +219,7 @@ public class BlockModelRendererSchematic
 
 					if (!quads.isEmpty())
 					{
-						BlockPos relPos = this.mutablePos.setWithOffset(posIn, side).immutable();
+						BlockPos relPos = this.mutablePos.setWithOffset(posIn, side);
 
 						if (!valid)
 						{

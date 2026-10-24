@@ -45,6 +45,7 @@ public class BlockModelCacheSchematic
 	private static final ThreadLocal<SingleThreadedRandomSource> RAND = ThreadLocal.withInitial(() -> new SingleThreadedRandomSource(0L));
 	private static final Matrix4fc MATRIX = new Matrix4f();
 	private final ConcurrentHashMap<BlockState, BlockStateModel> blockStateModelCache;
+	private final ConcurrentHashMap<BlockState, Boolean> blockStateModelHasQuads;
 	private final ConcurrentHashMap<BlockState, BlockModel> blockModelCache;
 	private final ConcurrentHashMap<Fluid, FluidModel> fluidModelCache;
 	private final Minecraft mc;
@@ -66,6 +67,7 @@ public class BlockModelCacheSchematic
 	private BlockModelCacheSchematic()
 	{
 		this.blockStateModelCache = new ConcurrentHashMap<>(256, 0.9f, 1);
+		this.blockStateModelHasQuads = new ConcurrentHashMap<>(256, 0.9f, 1);
 		this.blockModelCache = new ConcurrentHashMap<>(256, 0.9f, 1);
 		this.fluidModelCache = new ConcurrentHashMap<>(32, 0.9f, 1);
 		this.mc = Minecraft.getInstance();
@@ -182,6 +184,7 @@ public class BlockModelCacheSchematic
 		synchronized (this.blockStateModelCache)
 		{
 			this.blockStateModelCache.clear();
+			this.blockStateModelHasQuads.clear();
 			this.blockStateModelCache.putAll(((IMixinBlockStateModelSet) this.blockStateModelSet).litematica_getModelMap());
 		}
 
@@ -238,9 +241,14 @@ public class BlockModelCacheSchematic
 	@Nullable
 	public BlockStateModel fetchBlockStateModel(BlockState state)
 	{
-		BlockStateModel model = this.blockStateModelCache.computeIfAbsent(state, k -> this.blockStateModelSet.get(k));
+		BlockStateModel model = this.blockStateModelCache.get(state);
 
-		if (model != null && this.checkBlockStateModel(model))
+		if (model == null)
+		{
+			model = this.blockStateModelCache.computeIfAbsent(state, k -> this.blockStateModelSet.get(k));
+		}
+
+		if (model != null && this.hasQuads(state, model))
 		{
 			return model;
 		}
@@ -256,6 +264,19 @@ public class BlockModelCacheSchematic
 		}
 
 		return null;
+	}
+
+	private boolean hasQuads(BlockState state, BlockStateModel model)
+	{
+		Boolean hasQuads = this.blockStateModelHasQuads.get(state);
+
+		if (hasQuads == null)
+		{
+			hasQuads = this.checkBlockStateModel(model);
+			this.blockStateModelHasQuads.put(state, hasQuads);
+		}
+
+		return hasQuads;
 	}
 
 	public boolean checkBlockStateModel(BlockStateModel model)
