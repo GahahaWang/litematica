@@ -105,6 +105,7 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
 {
     private static final Logger LOGGER = Litematica.LOGGER;
     private static final int TRANSLUCENT_RESORTS_PER_MOVE = 64;
+    private static final long MAX_SCHEDULING_NANOS_PER_FRAME = 2000000L;
     private final Minecraft mc;
     private final List<ChunkRendererSchematicVbo> renderInfos;
     private final Set<ChunkPos> renderInfoChunks;
@@ -617,6 +618,7 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
 
         if (!this.chunksToUpdate.isEmpty())
         {
+            final long deadline = Math.min(finishTimeNano, System.nanoTime() + MAX_SCHEDULING_NANOS_PER_FRAME);
             Iterator<ChunkRendererSchematicVbo> iterator = this.chunksToUpdate.iterator();
             int index = 0;
 
@@ -643,7 +645,7 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
                 renderChunk.clearNeedsUpdate();
                 iterator.remove();
 
-                long i = finishTimeNano - System.nanoTime();
+                long i = deadline - System.nanoTime();
 
                 if (i < 0L)
                 {
