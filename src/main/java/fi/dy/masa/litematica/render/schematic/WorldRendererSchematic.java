@@ -509,7 +509,7 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
 
         final boolean pendingRenderersDirty = this.chunkRendererDispatcher.consumePendingChunksChanged();
 
-        this.needsUpdate = this.needsUpdate || !this.chunksToUpdate.isEmpty() ||
+        this.needsUpdate = this.needsUpdate ||
                 pendingRenderersDirty ||
                 DataManager.getSchematicPlacementManager().isVisibleChunksDirty() ||
                 entityX != this.lastEntityX ||
@@ -563,15 +563,18 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
                     ChunkRenderDispatcherSchematic.SectionRange sections = this.chunkRendererDispatcher.getVisibleSectionRange(cx, cz);
                     boolean anySectionVisible = false;
 
-                    for (int sectionY = sections.min(); sectionY <= sections.max(); sectionY++)
+                    if (!sections.isEmpty() && frustum.isVisible(sections.getColumnBox(cx, cz)))
                     {
-                        ChunkRendererSchematicVbo chunkRenderer = this.chunkRendererDispatcher.getChunkRenderer(cx, sectionY, cz);
-
-                        if (chunkRenderer != null && frustum.isVisible(chunkRenderer.getBoundingBox()))
+                        for (int sectionY = sections.min(); sectionY <= sections.max(); sectionY++)
                         {
-                            //if (GuiBase.isCtrlDown()) System.out.printf("add @ %s\n", subChunk);
-                            this.renderInfos.add(chunkRenderer);
-                            anySectionVisible = true;
+                            ChunkRendererSchematicVbo chunkRenderer = this.chunkRendererDispatcher.getChunkRenderer(cx, sectionY, cz);
+
+                            if (chunkRenderer != null && frustum.isVisible(chunkRenderer.getBoundingBox()))
+                            {
+                                //if (GuiBase.isCtrlDown()) System.out.printf("add @ %s\n", subChunk);
+                                this.renderInfos.add(chunkRenderer);
+                                anySectionVisible = true;
+                            }
                         }
                     }
 
@@ -589,14 +592,11 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
         }
 
         profiler.popPush("rebuild_near");
-        Set<ChunkRendererSchematicVbo> set = this.chunksToUpdate;
-        this.chunksToUpdate = new LinkedHashSet<>();
 
         for (ChunkRendererSchematicVbo chunkRendererTmp : this.renderInfos)
         {
-            if (chunkRendererTmp.needsUpdate() || set.contains(chunkRendererTmp))
+            if (chunkRendererTmp.needsUpdate())
             {
-                this.needsUpdate = true;
                if (!chunkRendererTmp.needsImmediateUpdate())
                 {
 //                    LOGGER.warn("[WorldRenderer] setupTerrain --> Update Later @ cp: {}", chunkRendererTmp.getChunkPos().toString());
@@ -611,13 +611,12 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
 
                     this.renderDispatcher.updateChunkNow(chunkRendererTmp);
                     chunkRendererTmp.clearNeedsUpdate();
+                    this.chunksToUpdate.remove(chunkRendererTmp);
 
                     profiler.pop();
                 }
             }
         }
-
-        this.chunksToUpdate.addAll(set);
 
         if (Reference.DEBUG_MODE && !this.chunksToUpdate.isEmpty())
         {
@@ -636,7 +635,7 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
 //        LOGGER.warn("[WorldRenderer] updateChunks()");
         this.profiler = profiler;
         profiler.push("run_chunk_uploads");
-        this.needsUpdate |= this.renderDispatcher.runChunkUploads(finishTimeNano);
+        this.renderDispatcher.runChunkUploads(finishTimeNano);
 
         if (this.profiler == null)
         {
