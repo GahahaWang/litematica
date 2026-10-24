@@ -538,11 +538,6 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
                         if (chunkRenderer != null && frustum.isVisible(chunkRenderer.getBoundingBox()))
                         {
                             //if (GuiBase.isCtrlDown()) System.out.printf("add @ %s\n", subChunk);
-                            if (chunkRenderer.needsUpdate() && chunkPos.equals(viewChunk))
-                            {
-                                chunkRenderer.setNeedsUpdate(true);
-                            }
-
                             this.renderInfos.add(chunkRenderer);
                             anySectionVisible = true;
                         }
