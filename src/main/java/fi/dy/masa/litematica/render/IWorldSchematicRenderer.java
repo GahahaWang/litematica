@@ -117,6 +117,8 @@ public interface IWorldSchematicRenderer
 
 	void scheduleChunkRenders(int chunkX, int chunkZ, boolean immediate);
 
+	void scheduleChunkRenders(int chunkX, int chunkZ, int minSectionY, int maxSectionY, boolean immediate);
+
 	void scheduleSectionRender(int chunkX, int sectionY, int chunkZ, boolean immediate);
 
 	ChunkSchematicState getChunkSchematicState(int chunkX, int chunkZ);
