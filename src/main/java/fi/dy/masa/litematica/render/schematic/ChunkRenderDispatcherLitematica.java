@@ -14,7 +14,6 @@ import org.apache.logging.log4j.Logger;
 
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.MeshData;
-import com.mojang.blaze3d.vertex.VertexSorting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.world.phys.Vec3;
@@ -330,8 +329,7 @@ public class ChunkRenderDispatcherLitematica
     }
 
     protected ListenableFuture<Object> uploadChunkBlocks(final ChunkSectionLayer layer, final ChunkRenderDataSchematic compiledChunk,
-                                                         ChunkRenderDispatcherBuffers pack, ChunkRenderGpuUploader uploader,
-                                                         final double distanceSq, boolean resortOnly)
+                                                         ChunkRenderGpuUploader uploader, final double distanceSq)
     {
 //        LOGGER.warn("[Dispatch] uploadChunkBlocks layer [{}]", layer.label());
 //        profiler.push("upload_chunk_blocks");
@@ -339,7 +337,7 @@ public class ChunkRenderDispatcherLitematica
         {
             try
             {
-                this.uploadVertexBufferByBlockLayer(layer, compiledChunk, pack, uploader, uploader.createVertexSorter(this.getCameraPos(), uploader.origin()), resortOnly);
+                this.uploadVertexBufferByBlockLayer(layer, compiledChunk, uploader);
             }
             catch (Exception e)
             {
@@ -358,7 +356,7 @@ public class ChunkRenderDispatcherLitematica
 	                                                                              {
 																					  try
 																					  {
-																						  this.uploadVertexBufferByBlockLayer(layer, compiledChunk, pack, uploader, uploader.createVertexSorter(this.getCameraPos(), uploader.origin()), resortOnly);
+																						  this.uploadVertexBufferByBlockLayer(layer, compiledChunk, uploader);
 																					  }
 																					  catch (Exception e)
 																					  {
@@ -376,8 +374,7 @@ public class ChunkRenderDispatcherLitematica
     }
 
     protected ListenableFuture<Object> uploadChunkOverlay(final OverlayRenderType type, final ChunkRenderDataSchematic compiledChunk,
-                                                          ChunkRenderDispatcherBuffers pack, ChunkRenderGpuUploader uploader,
-                                                          final double distanceSq, boolean resortOnly)
+                                                          ChunkRenderGpuUploader uploader, final double distanceSq)
     {
 //        LOGGER.warn("[Dispatch] uploadChunkOverlay type [{}]", type.name());
 //        profiler.push("upload_chunk_overlay");
@@ -386,7 +383,7 @@ public class ChunkRenderDispatcherLitematica
         {
             try
             {
-                this.uploadVertexBufferByType(type, compiledChunk, pack, uploader, uploader.createVertexSorter(this.getCameraPos(), uploader.origin()), resortOnly);
+                this.uploadVertexBufferByType(type, compiledChunk, uploader);
             }
             catch (Exception e)
             {
@@ -406,7 +403,7 @@ public class ChunkRenderDispatcherLitematica
 	                                                                                      {
 																							  try
 																							  {
-																								  this.uploadVertexBufferByType(type, compiledChunk, pack, uploader, uploader.createVertexSorter(this.getCameraPos(), uploader.origin()), resortOnly);
+																								  this.uploadVertexBufferByType(type, compiledChunk, uploader);
 																							  }
 																							  catch (Exception e)
 																							  {
@@ -423,27 +420,50 @@ public class ChunkRenderDispatcherLitematica
         }
     }
 
+    protected ListenableFuture<Object> uploadTranslucentIndexLater(final ChunkSectionLayer layer, final ByteBufferBuilder.Result indexBuffer,
+                                                                   ChunkRenderGpuUploader uploader, final double distanceSq)
+    {
+        if (Minecraft.getInstance().isSameThread())
+        {
+            try
+            {
+                uploader.uploadIndexByBlockLayer(layer, indexBuffer);
+            }
+            catch (Exception e)
+            {
+                LOGGER.warn("uploadTranslucentIndexLater(): [Dispatch] Error uploading Index Buffer for layer [{}], Caught error: [{}]", layer.label(), e.toString());
+            }
+
+            return Futures.immediateFuture(null);
+        }
+
+        ListenableFutureTask<Object> futureTask = ListenableFutureTask.create(() ->
+                                                                              {
+                                                                                  try
+                                                                                  {
+                                                                                      uploader.uploadIndexByBlockLayer(layer, indexBuffer);
+                                                                                  }
+                                                                                  catch (Exception e)
+                                                                                  {
+                                                                                      LOGGER.error("uploadTranslucentIndexLater() -> [Dispatch] uploadIndexByBlockLayer: Exception: {}", e.getLocalizedMessage());
+                                                                                  }
+                                                                              }, null);
+
+        synchronized (this.queueChunkUploads)
+        {
+            this.queueChunkUploads.add(new PendingUpload(futureTask, distanceSq));
+        }
+
+        return futureTask;
+    }
+
     private void uploadVertexBufferByBlockLayer(final ChunkSectionLayer layer, final ChunkRenderDataSchematic compiledChunk,
-                                                ChunkRenderDispatcherBuffers pack, ChunkRenderGpuUploader uploader,
-                                                final VertexSorting sorter, boolean resortOnly)
-            throws InterruptedException
+                                                ChunkRenderGpuUploader uploader)
     {
 //        LOGGER.warn("[Dispatch] uploadVertexBufferByBlockLayer layer [{}]", layer.label());
 //        profiler.push("upload_vbo_layer_"+layer.label());
 
-        ByteBufferBuilder allocator = pack.allocatorCache().getAllocator(layer);
-        final ChunkMeshDataSchematic chunkMeshData = compiledChunk.getMeshDataCache();
-        MeshData meshData = chunkMeshData.getMeshDataOrNull(layer);
-        boolean useResorting = Configs.Visuals.RENDER_ENABLE_TRANSLUCENT_RESORTING.getBooleanValue();
-
-        if (allocator == null)
-        {
-            LOGGER.error("[Dispatch] uploadVertexBufferByBlockLayer layer [{}] --> ALLOC NULL", layer.label());
-	        pack.allocatorCache().closeByBlockLayer(layer);
-            compiledChunk.setBlockLayerUnused(layer);
-//            profiler.pop();
-            throw new InterruptedException("BufferAllocators are invalid");
-        }
+        MeshData meshData = compiledChunk.getMeshDataCache().getMeshDataOrNull(layer);
 
         if (meshData == null)
         {
@@ -453,64 +473,18 @@ public class ChunkRenderDispatcherLitematica
             return;
         }
 
-        if (resortOnly == false)
-        {
-//            LOGGER.error("[Dispatch] uploadVertexBufferByBlockLayer layer [{}] --> UPLOAD", layer.label());
-            uploader.uploadBuffersByLayer(layer, meshData, useResorting);
-        }
-
-        if (layer == ChunkSectionLayer.TRANSLUCENT && useResorting)
-        {
-            MeshData.SortState sorting = chunkMeshData.getTransparentSortingDataForBlockLayer(layer);
-
-            if (sorting == null)
-            {
-                sorting = meshData.sortQuads(allocator, sorter);
-
-                if (sorting == null)
-                {
-//                    profiler.pop();
-                    LOGGER.error("[Dispatch] uploadVertexBufferByBlockLayer layer [{}] --> SORT FAILURE", layer.label());
-                    throw new InterruptedException("Sort State failed to sortQuads()");
-                }
-
-                chunkMeshData.setTransparentSortingDataForBlockLayer(layer, sorting);
-            }
-
-            ByteBufferBuilder.Result result = sorting.buildSortedIndexBuffer(allocator, sorter);
-
-            if (result != null)
-            {
-//                LOGGER.warn("[Dispatch] uploadVertexBufferByBlockLayer layer [{}] --> UPLOAD INDEX", layer.label());
-                uploader.uploadIndexByBlockLayer(layer, result);
-                result.close();
-            }
-        }
+        uploader.uploadBuffersByLayer(layer, meshData, Configs.Visuals.RENDER_ENABLE_TRANSLUCENT_RESORTING.getBooleanValue());
 
 //        LOGGER.warn("[Dispatch] uploadVertexBufferByBlockLayer layer [{}] --> DONE", layer.label());
 //        profiler.pop();
     }
 
     private void uploadVertexBufferByType(final OverlayRenderType type, final ChunkRenderDataSchematic compiledChunk,
-                                          ChunkRenderDispatcherBuffers pack, ChunkRenderGpuUploader uploader,
-                                          final VertexSorting sorter, boolean resortOnly)
-            throws InterruptedException
+                                          ChunkRenderGpuUploader uploader)
     {
 //        LOGGER.warn("[Dispatch] uploadVertexBufferByType type [{}]", type.name());
 //        profiler.push("upload_vbo_overlay_"+type.name());
-        ByteBufferBuilder allocator = pack.allocatorCache().getAllocator(type);
-        final ChunkMeshDataSchematic chunkMeshData = compiledChunk.getMeshDataCache();
-        MeshData meshData = chunkMeshData.getMeshDataOrNull(type);
-        boolean useResorting = false;
-
-        if (allocator == null)
-        {
-            LOGGER.error("[Dispatch] uploadVertexBufferByType type [{}] --> ALLOC NULL", type.name());
-	        pack.allocatorCache().closeByType(type);
-            compiledChunk.setOverlayTypeUnused(type);
-//            profiler.pop();
-            throw new InterruptedException("BufferAllocators are invalid");
-        }
+        MeshData meshData = compiledChunk.getMeshDataCache().getMeshDataOrNull(type);
 
         if (meshData == null)
         {
@@ -520,39 +494,7 @@ public class ChunkRenderDispatcherLitematica
             return;
         }
 
-        if (resortOnly == false)
-        {
-//            LOGGER.warn("[Dispatch] uploadVertexBufferByType type [{}] --> UPLOAD", type.name());
-            uploader.uploadBuffersByType(type, meshData, useResorting);
-        }
-
-        if (type.translucent() && useResorting)
-        {
-            MeshData.SortState sorting = chunkMeshData.getTransparentSortingDataForOverlay(type);
-
-            if (sorting == null)
-            {
-                sorting = meshData.sortQuads(allocator, sorter);
-
-                if (sorting == null)
-                {
-//                    profiler.pop();
-                    //LOGGER.warn("[Dispatch] uploadVertexBufferByType type [{}] --> SORT FAILURE", type.name());
-                    throw new InterruptedException("Sort State failed to sortQuads()");
-                }
-
-                chunkMeshData.setTransparentSortingDataForOverlay(type, sorting);
-            }
-
-            ByteBufferBuilder.Result result = sorting.buildSortedIndexBuffer(allocator, sorter);
-
-            if (result != null)
-            {
-                //LOGGER.warn("[Dispatch] uploadVertexBufferByType type [{}] --> UPLOAD INDEX", type.name());
-                uploader.uploadIndexByType(type, result);
-                result.close();
-            }
-        }
+        uploader.uploadBuffersByType(type, meshData, false);
 
 //        LOGGER.warn("[Dispatch] uploadVertexBufferByType type [{}] --> DONE", type.name());
 //        profiler.pop();
