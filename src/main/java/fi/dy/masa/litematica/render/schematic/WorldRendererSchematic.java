@@ -2,6 +2,7 @@ package fi.dy.masa.litematica.render.schematic;
 
 import java.lang.Math;
 import java.util.*;
+import java.util.function.BiConsumer;
 import javax.annotation.Nullable;
 import com.google.common.collect.ImmutableList;
 import org.apache.logging.log4j.Logger;
@@ -49,7 +50,6 @@ import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.resources.Identifier;
-import net.minecraft.util.ARGB;
 import net.minecraft.util.RandomSource;
 import net.minecraft.util.debug.DebugValueAccess;
 import net.minecraft.util.profiling.Profiler;
@@ -1086,9 +1086,13 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
         boolean renderThrough = Configs.Visuals.SCHEMATIC_OVERLAY_RENDER_THROUGH.getBooleanValue() || Hotkeys.RENDER_OVERLAY_THROUGH_BLOCKS.getKeybind().isKeybindHeld();
         RenderPipeline pipeline = renderThrough ? type.renderThrough() : type.pipeline();
 
-        float[] offset = new float[]{0.3f, 0.0f, 0.6f};
-
-        Matrix4fStack matrix4fStack = RenderSystem.getModelViewStack();
+        Matrix4f modelViewMatrix = RenderSystem.getModelViewMatrixCopy();
+        Vector4f colorMod = new Vector4f(1f, 1f, 1f, 1f);
+        Vector3f modelOffset = new Vector3f();
+        Matrix4f texMatrix = new Matrix4f();
+        List<DynamicUniforms.Transform> transformValues = new ArrayList<>();
+        List<RenderPass.Draw<GpuBufferSlice[]>> draws = new ArrayList<>();
+        int indexCount = 0;
 
         profiler.popPush("overlay_iterate");
         this.profiler = profiler;
@@ -1103,24 +1107,45 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
                 final ChunkMeshDataSchematic chunkMeshData = compiledChunk.getMeshDataCache();
                 final BlockPos chunkOrigin = renderer.getOrigin();
                 final ChunkPos cp = renderer.getChunkPos();
-                ChunkRenderGpuUploader gpuUploader = this.chunkRendererGpuDispatcher.addOrGetUploader(cp.x(), renderer.getSectionY(), cp.z());
+                ChunkRenderGpuUploader gpuUploader = this.chunkRendererGpuDispatcher.getUploader(cp.x(), renderer.getSectionY(), cp.z());
 
-                if (!compiledChunk.isOverlayTypeEmpty(type))
+                if (gpuUploader != null && !compiledChunk.isOverlayTypeEmpty(type))
                 {
                     ChunkRenderGpuBuffers buffers = gpuUploader.buffersOrNull(type);
 
-                    if (buffers == null || buffers.isClosed() || !chunkMeshData.hasMeshData(type))
+                    if (buffers == null || buffers.isClosed() || !chunkMeshData.hasMeshData(type) || buffers.getIndexCount() <= 0)
                     {
 //                        LOGGER.error("Overlay [{}], ChunkOrigin [{}], NO BUFFERS", type.name(), chunkOrigin.toShortString());
                         continue;
                     }
 
-                    matrix4fStack.pushMatrix();
-                    matrix4fStack.translate((float) (chunkOrigin.getX() - x), (float) (chunkOrigin.getY() - y), (float) (chunkOrigin.getZ() - z));
-                    this.drawOverlayInternal(type, pipeline, buffers, -1, offset, false, false);
-                    matrix4fStack.popMatrix();
+                    final int pos = transformValues.size();
+                    GpuBuffer indexBuffer = buffers.getIndexBuffer();
+                    IndexType indexType = indexBuffer != null ? buffers.getIndexType() : null;
+
+                    if (indexBuffer == null)
+                    {
+                        indexCount = Math.max(indexCount, buffers.getIndexCount());
+                    }
+
+                    transformValues.add(new DynamicUniforms.Transform(
+                            new Matrix4f(modelViewMatrix).translate((float) (chunkOrigin.getX() - x), (float) (chunkOrigin.getY() - y), (float) (chunkOrigin.getZ() - z)),
+                            colorMod,
+                            modelOffset,
+                            texMatrix
+                    ));
+
+                    BiConsumer<GpuBufferSlice[], RenderPass.UniformUploader> transformUploader = (slices, uploader) -> uploader.upload("DynamicTransforms", slices[pos]);
+                    draws.add(new RenderPass.Draw<>(0, buffers.getVertexBuffer(), indexBuffer, indexType, 0, buffers.getIndexCount(), 0, transformUploader));
                 }
             }
+        }
+
+        if (!draws.isEmpty())
+        {
+            profiler.popPush("overlay_draw");
+            GpuBufferSlice[] transformSlices = RenderSystem.getDynamicUniforms().writeTransforms(transformValues.toArray(new DynamicUniforms.Transform[0]));
+            this.drawOverlayBatched(type, pipeline, draws, indexCount, transformSlices);
         }
 
         profiler.pop();
@@ -1192,62 +1217,19 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
         return false;
     }
 
-    // Probably not the most efficient way; but it works.
-    private void drawOverlayInternal(OverlayRenderType type,
-                                     RenderPipeline pipeline,
-                                     ChunkRenderGpuBuffers buffers,
-                                     int color, float[] offset,
-                                     boolean useColor, boolean useOffset) throws RuntimeException
+    private void drawOverlayBatched(OverlayRenderType type,
+                                    RenderPipeline pipeline,
+                                    List<RenderPass.Draw<GpuBufferSlice[]>> draws,
+                                    int indexCount, GpuBufferSlice[] transformSlices)
     {
         if (RenderSystem.isOnRenderThread())
         {
-            Vector4f colorMod = new Vector4f(1f, 1f, 1f, 1f);
-            Vector3f modelOffset = new Vector3f();
-            Matrix4f texMatrix = new Matrix4f();
-
-            if (useOffset)
-            {
-                modelOffset.set(offset);
-            }
-
-            if (useColor)
-            {
-                float[] rgba = {ARGB.redFloat(color), ARGB.greenFloat(color), ARGB.blueFloat(color), ARGB.alphaFloat(color)};
-                colorMod.set(rgba);
-            }
-
             RenderTarget mainFb = RenderUtils.mainTarget();
             GpuTextureView texture1 = mainFb.getColorTextureView();
             GpuTextureView texture2 = mainFb.useDepth ? mainFb.getDepthTextureView() : null;
             RenderSystem.AutoStorageIndexBuffer shapeIndexBuffer = RenderSystem.getSequentialBuffer(type.topology());
-            GpuBuffer indexBuffer;
-            IndexType indexType;
-
-            if (buffers.getIndexBuffer() == null)
-            {
-                if (buffers.getIndexCount() > 0)
-                {
-                    indexBuffer = shapeIndexBuffer.getBuffer(buffers.getIndexCount());
-                    indexType = shapeIndexBuffer.type();
-                }
-                else
-                {
-                    LOGGER.error("WorldRendererSchematic#drawInternal() [{}] --> setup IndexBuffer --> NO INDEX COUNT!", buffers.getName());
-                    return;
-                }
-            }
-            else
-            {
-                indexBuffer = buffers.getIndexBuffer();
-                indexType = buffers.getIndexType();
-            }
-
-            GpuBufferSlice gpuSlice = RenderSystem.getDynamicUniforms()
-                                                  .writeTransform(
-                                                          RenderSystem.getModelViewMatrixCopy(),
-                                                          colorMod,
-                                                          modelOffset,
-                                                          texMatrix);
+            GpuBuffer indexBuffer = indexCount > 0 ? shapeIndexBuffer.getBuffer(indexCount) : null;
+            IndexType indexType = indexCount > 0 ? shapeIndexBuffer.type() : null;
 
             // Attach Frame buffers
             try (RenderPass pass = RenderSystem.getDevice()
@@ -1258,10 +1240,7 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
             {
                 pass.setPipeline(pipeline);
                 RenderSystem.bindDefaultUniforms(pass);
-                pass.setUniform("DynamicTransforms", gpuSlice);
-                pass.setVertexBuffer(0, buffers.getVertexBuffer().slice());
-                pass.setIndexBuffer(indexBuffer, indexType);
-                pass.drawIndexed(buffers.getIndexCount(), 1, 0, 0, 0);
+                pass.drawMultipleIndexed(draws, indexBuffer, indexType, List.of("DynamicTransforms"), transformSlices);
             }
         }
     }

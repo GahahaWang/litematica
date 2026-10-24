@@ -1,6 +1,7 @@
 package fi.dy.masa.litematica.render.schematic;
 
 import java.util.concurrent.ConcurrentHashMap;
+import javax.annotation.Nullable;
 
 import net.minecraft.core.SectionPos;
 
@@ -25,6 +26,12 @@ public class ChunkRenderGpuDispatcher
 	protected int size()
 	{
 		return this.uploaders.size();
+	}
+
+	@Nullable
+	protected ChunkRenderGpuUploader getUploader(final int cx, final int sy, final int cz)
+	{
+		return this.uploaders.get(SectionPos.asLong(cx, sy, cz));
 	}
 
 	protected ChunkRenderGpuUploader addOrGetUploader(final int cx, final int sy, final int cz)
