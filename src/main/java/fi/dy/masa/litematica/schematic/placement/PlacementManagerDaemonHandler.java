@@ -32,6 +32,7 @@ public class PlacementManagerDaemonHandler implements IThreadDaemonHandler<Place
 	private final LinkedBlockingQueue<PlacementManagerTask> queueRebuild = new LinkedBlockingQueue<>();
 	private final LinkedBlockingQueue<PlacementManagerTask> queueOther = new LinkedBlockingQueue<>();
 	private final LinkedBlockingQueue<PlacementManagerTask> deferredQueue = new LinkedBlockingQueue<>();
+	private final ConcurrentHashMap<Long, PlacementManagerTask> pendingRebuilds = new ConcurrentHashMap<>();
 	private final ReentrantLock lock = new ReentrantLock();
 	private long lastTick;
 	private boolean processing = false;
@@ -254,6 +255,16 @@ public class PlacementManagerDaemonHandler implements IThreadDaemonHandler<Place
 	@Override
 	public synchronized void addTask(PlacementManagerTask newTask)
 	{
+		if (newTask instanceof PlacementManagerTaskRebuild)
+		{
+			this.pendingRebuilds.merge(newTask.asLong(), newTask, (oldTask, task) -> task.sequence() >= oldTask.sequence() ? task : oldTask);
+		}
+
+		this.queueTask(newTask);
+	}
+
+	private void queueTask(PlacementManagerTask newTask)
+	{
 		if (this.checkIfTasksAreFull())
 		{
 			this.deferredQueue.offer(newTask);
@@ -284,9 +295,14 @@ public class PlacementManagerDaemonHandler implements IThreadDaemonHandler<Place
 	@Override
 	public synchronized PlacementManagerTask getNextTask()
 	{
-		if (!this.queueRebuild.isEmpty())
+		PlacementManagerTask task;
+
+		while ((task = this.queueRebuild.poll()) != null)
 		{
-			return this.queueRebuild.poll();
+			if (this.pendingRebuilds.remove(task.asLong(), task))
+			{
+				return task;
+			}
 		}
 
 		if (!this.queueOther.isEmpty())
@@ -345,7 +361,7 @@ public class PlacementManagerDaemonHandler implements IThreadDaemonHandler<Place
 		return false;
 	}
 
-	private void fillDeferredTasks()
+	private synchronized void fillDeferredTasks()
 	{
 		int cap = this.getDeferredCap();
 		int total = 0;
@@ -353,7 +369,7 @@ public class PlacementManagerDaemonHandler implements IThreadDaemonHandler<Place
 
 		while (total < cap && (task = this.deferredQueue.poll()) != null)
 		{
-			this.addTask(task);
+			this.queueTask(task);
 			total++;
 		}
 	}
@@ -430,19 +446,9 @@ public class PlacementManagerDaemonHandler implements IThreadDaemonHandler<Place
 		}
 	}
 
-	protected void removeRebuildTasksFor(int x, int z)
-	{
-		this.queueRebuild.removeIf(task -> task.cx() == x && task.cz() == z);
-	}
-
 	protected void removeOtherTasksFor(int x, int z)
 	{
 		this.queueOther.removeIf(task -> task.cx() == x && task.cz() == z);
-	}
-
-	protected void removeDeferredTasksFor(int x, int z)
-	{
-		this.deferredQueue.removeIf(task -> task.cx() == x && task.cz() == z);
 	}
 
 	public boolean hasAnyRebuildTasksFor(ChunkPos pos)
@@ -450,9 +456,9 @@ public class PlacementManagerDaemonHandler implements IThreadDaemonHandler<Place
 		return this.hasAnyRebuildTasksFor(pos.x(), pos.z());
 	}
 
-	public synchronized boolean hasAnyRebuildTasksFor(int cx, int cz)
+	public boolean hasAnyRebuildTasksFor(int cx, int cz)
 	{
-		return this.queueRebuild.stream().anyMatch(task -> (task.cx() == cx && task.cz() == cz));
+		return this.pendingRebuilds.containsKey(ChunkPos.pack(cx, cz));
 	}
 
 	public synchronized boolean hasAnyOtherTasksFor(int cx, int cz)
@@ -462,7 +468,8 @@ public class PlacementManagerDaemonHandler implements IThreadDaemonHandler<Place
 
 	public synchronized boolean hasAnyDeferredTasksFor(int cx, int cz)
 	{
-		return this.deferredQueue.stream().anyMatch(task -> (task.cx() == cx && task.cz() == cz));
+		return this.deferredQueue.stream().anyMatch(task -> (task.cx() == cx && task.cz() == cz &&
+		                                                     (!(task instanceof PlacementManagerTaskRebuild) || this.pendingRebuilds.get(task.asLong()) == task)));
 	}
 
 	public boolean hasAnyTasks()
@@ -497,8 +504,7 @@ public class PlacementManagerDaemonHandler implements IThreadDaemonHandler<Place
 	protected void removeAllTasksFor(int cx, int cz)
 	{
 		this.removeOtherTasksFor(cx, cz);
-		this.removeRebuildTasksFor(cx, cz);
-		this.removeDeferredTasksFor(cx, cz);
+		this.pendingRebuilds.remove(ChunkPos.pack(cx, cz));
 	}
 
 	protected void removeAllRebuildTasks()
@@ -506,6 +512,7 @@ public class PlacementManagerDaemonHandler implements IThreadDaemonHandler<Place
 		synchronized (this.queueRebuild)
 		{
 			this.queueRebuild.clear();
+			this.pendingRebuilds.clear();
 		}
 	}
 
