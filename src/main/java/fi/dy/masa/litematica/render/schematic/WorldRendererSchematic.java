@@ -2,6 +2,8 @@ package fi.dy.masa.litematica.render.schematic;
 
 import java.lang.Math;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BiConsumer;
 import javax.annotation.Nullable;
 import com.google.common.collect.ImmutableList;
@@ -128,7 +130,7 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
     private ChunkRenderDispatcherLitematica renderDispatcher;
     private final IChunkRendererFactory renderChunkFactory;
 
-    private final HashMap<Vec3, UUID> renderedEntities;
+    private final ConcurrentHashMap<Vec3, UUID> renderedEntities;
     private final TranslucencyPointOfView translucencyPointOfView;
     private int renderDistanceChunks;
     private int renderEntitiesStartupCounter;
@@ -148,7 +150,7 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
         this.renderChunkFactory = ChunkRendererSchematicVbo::new;
 	    this.renderInfos = new ArrayList<>(1024);
 	    this.renderInfoChunks = new LinkedHashSet<>();
-        this.renderedEntities = new HashMap<>();
+        this.renderedEntities = new ConcurrentHashMap<>();
         this.translucencyPointOfView = new TranslucencyPointOfView();
 		this.schematicRenderState = this.getSchematicRenderState();
 	    this.chunksToUpdate = new LinkedHashSet<>();
@@ -1040,15 +1042,16 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
     }
 
     @Override
-    public void renderBlockOverlays(Camera camera, float lineWidth, ProfilerFiller profiler)
+    public void renderBlockOverlays(Camera camera, ProfilerFiller profiler)
     {
 //        LOGGER.warn("[WorldRenderer] renderBlockOverlays()");
         this.profiler = profiler;
-        this.renderBlockOverlay(OverlayRenderType.OUTLINE, camera, lineWidth, profiler);
-        this.renderBlockOverlay(OverlayRenderType.QUAD, camera, lineWidth, profiler);
+        this.renderBlockOverlay(OverlayRenderType.QUAD, camera, profiler);
+        this.renderBlockOverlay(OverlayRenderType.FAKE_OUTLINE, camera, profiler);
+//        this.renderBlockOverlay(OverlayRenderType.OUTLINE, camera, profiler);
     }
 
-    protected void renderBlockOverlay(OverlayRenderType type, Camera camera, float lineWidth, ProfilerFiller profiler)
+    protected void renderBlockOverlay(OverlayRenderType type, Camera camera, ProfilerFiller profiler)
     {
 //        LOGGER.warn("[WorldRenderer] renderBlockOverlay() [{}]", type.name());
         profiler.push("overlay_" + type.name());
@@ -1496,8 +1499,8 @@ public class WorldRendererSchematic implements IWorldSchematicRenderer
             if (chunk.getState().atLeast(ChunkSchematicState.LOADED) && data.getTimeBuilt() >= chunk.getTimeCreated())
             {
                 final ChunkMeshDataSchematic chunkMeshData = data.getMeshDataCache();
-                List<BlockEntity> tiles = chunkMeshData.getBlockEntities();
-                List<BlockEntity> noCullTiles = chunkMeshData.getNoCullBlockEntities();
+                CopyOnWriteArrayList<BlockEntity> tiles = chunkMeshData.getBlockEntities();
+                CopyOnWriteArrayList<BlockEntity> noCullTiles = chunkMeshData.getNoCullBlockEntities();
 
 //                LOGGER.warn("[WorldRenderer] prepareBlockEntities(): Chunk: {} // tiles: [{}], noCullTiles: [{}]", chunkPos.toString(), tiles.size(), noCullTiles.size());
 
