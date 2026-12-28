@@ -2,9 +2,9 @@ package fi.dy.masa.litematica.data;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import javax.annotation.Nullable;
 
 import fi.dy.masa.litematica.Litematica;
@@ -14,7 +14,7 @@ import fi.dy.masa.litematica.util.FileType;
 public class SchematicHolder
 {
     private static final SchematicHolder INSTANCE = new SchematicHolder();
-    private final List<LitematicaSchematic> schematics = new ArrayList<>();
+    private final List<LitematicaSchematic> schematics = new CopyOnWriteArrayList<>();
 
     public static SchematicHolder getInstance()
     {
@@ -27,7 +27,7 @@ public class SchematicHolder
     }
 
     @Nullable
-    public LitematicaSchematic getOrLoad(Path file)
+    public synchronized LitematicaSchematic getOrLoad(Path file)
     {
 		if (file == null || !Files.exists(file) || !Files.isReadable(file))
 		{

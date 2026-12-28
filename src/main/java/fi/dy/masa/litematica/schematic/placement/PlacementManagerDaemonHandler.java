@@ -448,7 +448,7 @@ public class PlacementManagerDaemonHandler implements IThreadDaemonHandler<Place
 
 	protected void removeOtherTasksFor(int x, int z)
 	{
-		this.queueOther.removeIf(task -> task.cx() == x && task.cz() == z);
+		this.queueOther.removeIf(task -> task.isForChunk(x, z));
 	}
 
 	public boolean hasAnyRebuildTasksFor(ChunkPos pos)
@@ -463,12 +463,12 @@ public class PlacementManagerDaemonHandler implements IThreadDaemonHandler<Place
 
 	public synchronized boolean hasAnyOtherTasksFor(int cx, int cz)
 	{
-		return this.queueOther.stream().anyMatch(task -> (task.cx() == cx && task.cz() == cz));
+		return this.queueOther.stream().anyMatch(task -> task.isForChunk(cx, cz));
 	}
 
 	public synchronized boolean hasAnyDeferredTasksFor(int cx, int cz)
 	{
-		return this.deferredQueue.stream().anyMatch(task -> (task.cx() == cx && task.cz() == cz &&
+		return this.deferredQueue.stream().anyMatch(task -> (task.isForChunk(cx, cz) &&
 		                                                     (!(task instanceof PlacementManagerTaskRebuild) || this.pendingRebuilds.get(task.asLong()) == task)));
 	}
 
@@ -520,7 +520,7 @@ public class PlacementManagerDaemonHandler implements IThreadDaemonHandler<Place
 	{
 		synchronized (this.queueOther)
 		{
-			this.queueOther.clear();
+			this.queueOther.removeIf(PlacementManagerTask::isChunkTask);
 		}
 	}
 
@@ -528,7 +528,7 @@ public class PlacementManagerDaemonHandler implements IThreadDaemonHandler<Place
 	{
 		synchronized (this.deferredQueue)
 		{
-			this.deferredQueue.clear();
+			this.deferredQueue.removeIf(PlacementManagerTask::isChunkTask);
 		}
 	}
 
@@ -547,7 +547,7 @@ public class PlacementManagerDaemonHandler implements IThreadDaemonHandler<Place
 		this.removeAllRebuildTasks();
 		this.removeAllOtherTasks();
 		this.removeAllDeferredTasks();
-		this.processing = false;
+		this.processing = this.hasTasks();
 	}
 
 	@Override

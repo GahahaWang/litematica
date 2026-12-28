@@ -5,7 +5,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import javax.annotation.Nullable;
 import com.google.common.collect.ImmutableList;
@@ -80,6 +79,8 @@ public class SchematicPlacementManager
     protected final LinkedBlockingQueue<ChunkPos> visibleChunkChanges;
     protected final Supplier<WorldSchematic> worldSupplier;
     protected final LinkedBlockingQueue<PlacementManagerTask> pendingTasks;
+    protected volatile List<JsonObject> unloadedPlacements;
+    @Nullable private JsonObject unloadedSelection;
     protected ChunkPos lastVisibleChunksSortPos;
     protected volatile boolean visibleChunksNeedsUpdate;
     private static final int MAX_PENDING_VISIBILITY_CHANGES = 512;
@@ -103,6 +104,7 @@ public class SchematicPlacementManager
         this.visibleChunkSet = new HashSet<>();
         this.visibleChunkChanges = new LinkedBlockingQueue<>();
         this.pendingTasks = new LinkedBlockingQueue<>();
+        this.unloadedPlacements = new ArrayList<>();
         this.lastVisibleChunksSortPos = ChunkPos.ZERO;
 
         this.worldSupplier = worldSupplier;
@@ -1345,6 +1347,8 @@ public class SchematicPlacementManager
         // We can safely use endAll() here; but this is mainly for performance reasons
         PlacementManagerDaemonHandler.INSTANCE.reset();
         this.pendingTasks.clear();
+        this.unloadedPlacements = new ArrayList<>();
+        this.unloadedSelection = null;
         this.schematicPlacements.clear();
         this.selectedPlacement = null;
         this.schematicsTouchingChunk.clear();
@@ -1361,7 +1365,7 @@ public class SchematicPlacementManager
 
     public boolean isEmpty()
     {
-        return this.schematicPlacements.isEmpty();
+        return this.schematicPlacements.isEmpty() && this.unloadedPlacements.isEmpty();
     }
 
     public JsonObject toJson()
@@ -1398,6 +1402,17 @@ public class SchematicPlacementManager
                 }
             }
 
+            for (JsonObject unloaded : this.unloadedPlacements)
+            {
+                if (unloaded == this.unloadedSelection)
+                {
+                    selectedIndex = arr.size();
+                    indexValid = true;
+                }
+
+                arr.add(unloaded);
+            }
+
             obj.add("placements", arr);
 
             if (indexValid)
@@ -1417,8 +1432,11 @@ public class SchematicPlacementManager
         if (JsonUtils.hasArray(obj, "placements"))
         {
             JsonArray arr = obj.get("placements").getAsJsonArray();
-            int index = JsonUtils.hasInteger(obj, "selected") ? obj.get("selected").getAsInt() : -1;
+            final int index = JsonUtils.hasInteger(obj, "selected") ? obj.get("selected").getAsInt() : -1;
             final int size = arr.size();
+            List<JsonObject> toLoad = new ArrayList<>();
+            JsonObject selected = null;
+            boolean valid = true;
 
             for (int i = 0; i < size; ++i)
             {
@@ -1426,56 +1444,68 @@ public class SchematicPlacementManager
 
                 if (el.isJsonObject())
                 {
-//                    SchematicPlacement placement = SchematicPlacement.fromJson(el.getAsJsonObject());
-//
-//                    if (placement != null)
-//                    {
-//                        this.addSchematicPlacement(placement, false);
-//                    }
+                    toLoad.add(el.getAsJsonObject());
 
-                    PlacementManagerDaemonHandler.INSTANCE.addTask(new PlacementManagerTaskOther(SchematicWorldHandler::getSchematicWorld, 0, 0, () ->
-                            this.loadPlacementWrapper(el.getAsJsonObject()))
-                    );
+                    if (i == index)
+                    {
+                        selected = el.getAsJsonObject();
+                    }
                 }
                 else
                 {
                     // Invalid data in the array, don't select an entry
-                    index = -1;
+                    valid = false;
                 }
             }
 
-//            if (index >= 0 && index < this.schematicPlacements.size())
-//            {
-//                this.selectedPlacement = this.schematicPlacements.get(index);
-//            }
-            AtomicInteger indexRef = new AtomicInteger(index);
+            this.unloadedPlacements = toLoad;
+            this.unloadedSelection = valid ? selected : null;
 
+            List<JsonObject> entries = List.copyOf(toLoad);
             PlacementManagerDaemonHandler.INSTANCE.addTask(new PlacementManagerTaskOther(SchematicWorldHandler::getSchematicWorld, 0, 0, () ->
-                    this.updateEmptySelectedPlacementWrapper(indexRef.get())
+                    this.loadPlacements(toLoad, entries)
             ));
         }
-
-        OverlayRenderer.getInstance().clear();
-        PlacementManagerDaemonHandler.INSTANCE.addTask(new PlacementManagerTaskOther(SchematicWorldHandler::getSchematicWorld, 0, 0, () ->
-                OverlayRenderer.getInstance().updatePlacementCache()
-        ));
     }
 
-    private void loadPlacementWrapper(JsonObject obj)
+    private void loadPlacements(List<JsonObject> toLoad, List<JsonObject> entries)
     {
-        SchematicPlacement placement = SchematicPlacement.fromJson(obj);
+        for (JsonObject obj : entries)
+        {
+            if (this.unloadedPlacements != toLoad)
+            {
+                return;
+            }
+
+            try
+            {
+                SchematicPlacement placement = SchematicPlacement.fromJson(obj);
+                Minecraft.getInstance().execute(() -> this.onPlacementLoaded(toLoad, obj, placement));
+            }
+            catch (Exception e)
+            {
+                Litematica.LOGGER.error("Failed to load a saved schematic placement, keeping its saved data; {}", e.getLocalizedMessage(), e);
+            }
+        }
+    }
+
+    private void onPlacementLoaded(List<JsonObject> toLoad, JsonObject obj, @Nullable SchematicPlacement placement)
+    {
+        if (this.unloadedPlacements != toLoad)
+        {
+            return;
+        }
+
+        toLoad.removeIf(entry -> entry == obj);
 
         if (placement != null)
         {
             this.addSchematicPlacement(placement, false);
-        }
-    }
 
-    private void updateEmptySelectedPlacementWrapper(int index)
-    {
-        if (index >= 0 && index < this.schematicPlacements.size())
-        {
-            this.selectedPlacement = this.schematicPlacements.get(index);
+            if (obj == this.unloadedSelection)
+            {
+                this.selectedPlacement = placement;
+            }
         }
     }
 

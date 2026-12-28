@@ -31,6 +31,12 @@ public class PlacementManagerTaskOther extends PlacementManagerTask
 	}
 
 	@Override
+	protected boolean isChunkTask()
+	{
+		return false;
+	}
+
+	@Override
 	protected Runnable buildTask()
 	{
 		return this.task;

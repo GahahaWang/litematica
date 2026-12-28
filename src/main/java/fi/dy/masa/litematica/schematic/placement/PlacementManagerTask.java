@@ -78,5 +78,15 @@ public abstract class PlacementManagerTask extends ThreadTaskBase
 		return this.sequence;
 	}
 
+	protected boolean isChunkTask()
+	{
+		return true;
+	}
+
+	protected boolean isForChunk(int cx, int cz)
+	{
+		return this.isChunkTask() && this.chunkX == cx && this.chunkZ == cz;
+	}
+
 	protected abstract Runnable buildTask();
 }

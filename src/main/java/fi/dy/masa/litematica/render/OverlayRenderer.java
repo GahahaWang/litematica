@@ -84,7 +84,7 @@ public class OverlayRenderer
         };
 
     private final Minecraft mc;
-    private final Map<SchematicPlacement, ImmutableMap<String, Box>> placements = new HashMap<>();
+    private volatile Map<SchematicPlacement, ImmutableMap<String, Box>> placements = Map.of();
     private final Color4f colorPos1 = new Color4f(1f, 0.0625f, 0.0625f);
     private final Color4f colorPos2 = new Color4f(0.0625f, 0.0625f, 1f);
     private final Color4f colorOverlapping = new Color4f(1f, 0.0625f, 1f);
@@ -111,23 +111,25 @@ public class OverlayRenderer
         return INSTANCE;
     }
 
-    public void clear()
+    public synchronized void clear()
     {
-        this.placements.clear();
+        this.placements = Map.of();
     }
 
-    public void updatePlacementCache()
+    public synchronized void updatePlacementCache()
     {
-        this.clear();
+        Map<SchematicPlacement, ImmutableMap<String, Box>> map = new HashMap<>();
         List<SchematicPlacement> list = DataManager.getSchematicPlacementManager().getAllSchematicsPlacements();
 
         for (SchematicPlacement placement : list)
         {
             if (placement.isEnabled())
             {
-                this.placements.put(placement, placement.getSubRegionBoxes(RequiredEnabled.PLACEMENT_ENABLED));
+                map.put(placement, placement.getSubRegionBoxes(RequiredEnabled.PLACEMENT_ENABLED));
             }
         }
+
+        this.placements = map;
     }
 
     public void renderBoxes(ProfilerFiller profiler)
